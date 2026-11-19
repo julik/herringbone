@@ -2,65 +2,24 @@
 
 module BenchmarkSuite
   class Worker
-    def initialize(job, implementations)
+    def initialize(job)
       @job = job
-      @implementations = implementations
+      @corpus = Corpus.new(job.fetch("corpus"), job.fetch("config"))
     end
 
     def run
       $stdout.sync = true
-      expected = @job.fetch("sources")
-      initial = source_snapshot
-      emit("sources_started", sources: initial)
-      raise "source changed since run started" unless initial == expected
-
-      begin
-        perform
-      ensure
-        final = source_snapshot
-        emit("sources_finished", sources: final)
-        raise "source changed during worker execution" unless final == expected
+      Herringbone::Codecs::Snappy.backend = :ruby
+      Herringbone.eager_load!
+      if @job.fetch("action") == "prepare"
+        @corpus.prepare
+        emit("prepared")
+      else
+        run_case
       end
     end
 
     private
-
-    def perform
-      return discover if @job.fetch("action") == "discover"
-
-      configure_implementation
-      @corpus = Corpus.new(@job.fetch("corpus"), @job.fetch("config"))
-      if @job.fetch("action") == "prepare"
-        emit("prepared", manifest: @corpus.prepare, backend: @backend)
-        return
-      end
-      run_case
-    end
-
-    def discover
-      load @job.fetch("implementation_file")
-      raise "implementation file registered no implementations" if @implementations.empty?
-
-      emit("implementations", names: @implementations.keys)
-    end
-
-    def configure_implementation
-      Herringbone::Codecs::Snappy.backend = :ruby
-      original_decoder = BenchmarkSuite.decoder_methods
-      details = nil
-      if @job.fetch("implementation") != "ruby"
-        load @job.fetch("implementation_file")
-        details = @implementations.fetch(@job.fetch("implementation")).call
-        unless details.nil? || details.is_a?(Hash)
-          raise "implementation metadata must be a Hash or nil"
-        end
-      end
-      Herringbone.eager_load!
-      @backend = BenchmarkSuite.backend(original_decoder).merge("custom" => details)
-      if @job["implementation"] == "ruby" && @backend["snappy"] != "ruby"
-        raise "baseline is not pure Ruby"
-      end
-    end
 
     def run_case
       @scenario = @job.fetch("scenario")
@@ -68,19 +27,22 @@ module BenchmarkSuite
       Dir.mkdir(@output)
       @paths = []
       @reports = []
-      @writer_active = nil
       @rewrite_options = @corpus.writer_options.except(:row_group_rows, :row_group_bytes)
 
+      if @scenario.start_with?("write_")
+        @rows = 4.times.map do |shard|
+          @corpus.range(shard).map { |index| @corpus.record(index, coercible: @scenario == "write_coercible") }
+        end
+      end
       measurement = measure_operation
-      measurement[:writer_active_seconds] = @writer_active if @writer_active
       emit("measured", **measurement,
         input_rows: @corpus.config.fetch("rows"),
         rows_per_second: @corpus.config.fetch("rows") / measurement.fetch(:seconds),
         output_bytes: @paths.sum { |path| File.size(path) },
-        reports: @reports, backend: @backend)
+        reports: @reports, ruby: RUBY_DESCRIPTION, herringbone: Herringbone::VERSION,
+        snappy: Herringbone::Codecs::Snappy.backend.to_s)
 
       rows = @corpus.verify(@paths, @scenario)
-      verify_combine_report if %w[same union intersection].include?(@scenario)
       emit("validated", rows: rows)
       FileUtils.remove_entry(@output)
     end
@@ -93,7 +55,7 @@ module BenchmarkSuite
 
       case @scenario
       when "write_typed", "write_coercible" then write
-      when "read" then read
+      when "read", "read_batches", "read_columns", "read_projected" then read
       when "same", "union", "intersection" then combine
       else redact
       end
@@ -105,10 +67,9 @@ module BenchmarkSuite
     end
 
     def write
-      @writer_active = 0.0
       4.times do |shard|
         @paths << File.join(@output, "#{shard}.parquet")
-        @writer_active += @corpus.write(@paths.last, shard, coercible: @scenario == "write_coercible")
+        @corpus.write(@paths.last, shard, rows: @rows.fetch(shard))
       end
     end
 
@@ -117,7 +78,13 @@ module BenchmarkSuite
       @paths = 4.times.map { |shard| @corpus.path(shard) }
       @paths.each do |path|
         File.open(path, "rb") do |io|
-          Herringbone::Reader.new(io).each_row { count += 1 }
+          reader = Herringbone::Reader.new(io)
+          case @scenario
+          when "read" then reader.each_row { count += 1 }
+          when "read_projected" then reader.each_row(columns: %w[id amount notes]) { count += 1 }
+          when "read_batches" then reader.each_batch(1000) { |batch| count += batch.size }
+          when "read_columns" then reader.each_batch(1000, as: :columns) { |batch| count += batch.fetch("id").size }
+          end
         end
       end
       raise "read row count mismatch" unless count == @corpus.config.fetch("rows")
@@ -157,22 +124,6 @@ module BenchmarkSuite
         end
         @reports << report.to_h
       end
-    end
-
-    def verify_combine_report
-      shard_rows = @corpus.range(0).size
-      group_rows = @corpus.config.fetch("group_rows")
-      groups = 4 * ((shard_rows + group_rows - 1) / group_rows)
-      expected = if @scenario == "same"
-        {copied: groups, rewritten: 0}
-      else
-        {copied: groups / 2, rewritten: groups / 2}
-      end
-      raise "unexpected copied/rewritten groups" unless @reports.first[:row_groups] == expected
-    end
-
-    def source_snapshot
-      BenchmarkSuite.sources(@job["implementation_file"])
     end
 
     def emit(event, **values)

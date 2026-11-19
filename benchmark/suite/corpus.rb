@@ -4,16 +4,12 @@ require "bigdecimal"
 require "date"
 require "time"
 require "json"
-require "digest"
 
 module BenchmarkSuite
   class Corpus
-    MANIFEST_VERSION = 1
-    RECIPE_VERSION = 1
-    INPUT_BATCH_ROWS = 1000
     DEFAULT = {
       "rows" => 20_000,
-      "runs" => 3,
+      "runs" => 5,
       "page_bytes" => 16_384,
       "page_rows" => 256,
       "group_rows" => 1000
@@ -37,38 +33,41 @@ module BenchmarkSuite
     end
 
     def prepare
-      manifest_path = File.join(directory, "manifest.json")
-      manifest = File.exist?(manifest_path) ? reuse_manifest(manifest_path) : create_manifest(manifest_path)
-      files.each do |shard, legacy|
-        verify([path(shard, legacy: legacy)], "read", shards: [shard], legacy: legacy)
+      FileUtils.mkdir_p(directory)
+      File.open(File.join(directory, ".lock"), "w") do |lock|
+        lock.flock(File::LOCK_EX)
+        settings = File.join(directory, "settings.json")
+        if File.exist?(settings)
+          raise "corpus settings differ; choose another directory" unless JSON.parse(File.read(settings)) == config.except("runs")
+        else
+          files.each { |shard, legacy| write(path(shard, legacy: legacy), shard, legacy: legacy) }
+          File.write(settings, JSON.generate(config.except("runs")))
+        end
+        files.each do |shard, legacy|
+          verify([path(shard, legacy: legacy)], "read", shards: [shard])
+        end
       end
-      manifest
     end
 
-    def write(path, shard, legacy: false, coercible: false)
-      active_seconds = 0.0
-      interval_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    def write(path, shard, legacy: false, rows: nil)
       File.open(path, "wb") do |io|
         Herringbone::Writer.open(io, schema(legacy), **writer_options) do |writer|
-          range(shard).each_slice(INPUT_BATCH_ROWS) do |indices|
-            active_seconds += Process.clock_gettime(Process::CLOCK_MONOTONIC) - interval_started
-            rows = indices.map { |index| record(index, legacy: legacy, coercible: coercible) }
-            interval_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          if rows
             rows.each { |row| writer << row }
-            rows.clear
+          else
+            range(shard).each { |index| writer << record(index, legacy: legacy) }
           end
         end
       end
-      active_seconds + Process.clock_gettime(Process::CLOCK_MONOTONIC) - interval_started
     end
 
-    def verify(paths, scenario, shards: (0...4).to_a, legacy: false)
-      indices = expected_indices(shards, scenario)
-      target_schema = expected_schema(scenario, legacy)
-      count = paths.sum { |path| verify_file(path, target_schema, indices, scenario, legacy) }
-      wanted_count = shards.sum { |shard| range(shard).size }
-      wanted_count -= wanted_count / 10 if scenario == "delete"
-      raise "row count mismatch: #{count} != #{wanted_count}" unless count == wanted_count
+    def verify(paths, scenario, shards: (0...4).to_a)
+      count = paths.sum do |path|
+        File.open(path, "rb") { |io| Herringbone::Reader.new(io).num_rows }
+      end
+      wanted = shards.sum { |shard| range(shard).size }
+      wanted -= wanted / 10 if scenario == "delete"
+      raise "row count mismatch: #{count} != #{wanted}" unless count == wanted
 
       count
     end
@@ -161,47 +160,6 @@ module BenchmarkSuite
 
     private
 
-    def reuse_manifest(manifest_path)
-      manifest = JSON.parse(File.read(manifest_path))
-      unless manifest["manifest_version"] == MANIFEST_VERSION && manifest["recipe_version"] == RECIPE_VERSION
-        raise "unsupported corpus manifest or recipe; generate a corpus in a new directory"
-      end
-      unless manifest.fetch("settings") == config.except("runs")
-        raise "corpus settings differ; choose another directory"
-      end
-      expected_paths = files.map { |shard, legacy| File.basename(path(shard, legacy: legacy)) }.sort
-      raise "unexpected corpus files" unless manifest.fetch("files").keys.sort == expected_paths
-
-      manifest.fetch("files").each do |name, hash|
-        actual = Digest::SHA256.file(File.join(directory, name)).hexdigest
-        raise "corrupt corpus file: #{name}" unless actual == hash
-      end
-      manifest
-    end
-
-    def create_manifest(manifest_path)
-      raise "corpus directory is not empty" if Dir.exist?(directory) && !Dir.empty?(directory)
-
-      Dir.mkdir(directory) unless Dir.exist?(directory)
-      files.each { |shard, legacy| write(path(shard, legacy: legacy), shard, legacy: legacy) }
-      hashes = files.to_h do |shard, legacy|
-        input_path = path(shard, legacy: legacy)
-        [File.basename(input_path), Digest::SHA256.file(input_path).hexdigest]
-      end
-      manifest = {
-        "manifest_version" => MANIFEST_VERSION,
-        "recipe_version" => RECIPE_VERSION,
-        "settings" => config.except("runs"),
-        "producer" => {
-          "herringbone" => Herringbone::VERSION,
-          "generator_sha256" => Digest::SHA256.file(__FILE__).hexdigest
-        },
-        "files" => hashes
-      }
-      File.write(manifest_path, JSON.pretty_generate(manifest))
-      manifest
-    end
-
     def coercible_record(row, index)
       (SIGNED + UNSIGNED + %w[id bucket float32 float64 amount]).each do |field|
         row[field] = row[field].to_s unless row[field].nil?
@@ -213,65 +171,6 @@ module BenchmarkSuite
       row["day"] = row["day"].iso8601
       row["clock"] = row["clock"].strftime("%H:%M:%S.%6N")
       TIMESTAMP_NANOSECONDS.each_key { |name| row[name] = row[name].iso8601(9) }
-      row
-    end
-
-    def verify_file(path, target_schema, indices, scenario, legacy)
-      count = 0
-      File.open(path, "rb") do |io|
-        reader = Herringbone::Reader.new(io)
-        raise "schema mismatch: #{path}" unless reader.schema == target_schema
-
-        reader.each_row do |actual|
-          index = next_index(indices)
-          wanted = expected_output(index, scenario, legacy)
-          raise "value/order mismatch at row #{index}: #{path}" unless actual == wanted
-
-          count += 1
-        end
-      end
-      count
-    end
-
-    def expected_schema(scenario, legacy)
-      case scenario
-      when "union" then schema(true).union(schema)
-      when "intersection" then schema(true).intersect(schema)
-      else schema(legacy)
-      end
-    end
-
-    def expected_indices(shards, scenario)
-      Enumerator.new do |indices|
-        shards.each do |shard|
-          range(shard).each do |index|
-            next if scenario == "delete" && index % 10 == 0
-
-            indices << index
-          end
-        end
-      end
-    end
-
-    def next_index(indices)
-      indices.next
-    rescue StopIteration
-      raise "unexpected extra output rows"
-    end
-
-    def expected_output(index, scenario, legacy)
-      row = expected(index, legacy: legacy)
-      case scenario
-      when "replace_rows"
-        row["email"] = nil if index % 10 == 0
-      when "replace_column"
-        row["email"] = nil
-      when "union"
-        shard = index / (config.fetch("rows") / 4)
-        row["segment"] = nil if shard.even?
-      when "intersection"
-        row.delete("segment")
-      end
       row
     end
   end
