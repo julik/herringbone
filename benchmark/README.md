@@ -1,135 +1,70 @@
 # Corpus benchmarks
 
-From the repository root, with the gem's dependencies installed:
+From the repository root:
 
 ```sh
 ruby benchmark/suite.rb
-ruby benchmark/suite.rb --long
+ruby benchmark/suite.rb ../baseline/lib ./lib
+ruby benchmark/suite.rb --long ../baseline/lib ./lib
 ```
 
-The default uses 20,000 rows and three repetitions, aiming for about 30 seconds on
-a development machine. `--long` uses 1,000,000 rows and five repetitions with no
-time cap. The baseline uses the shipped pure-Ruby Snappy codec.
+With no paths, the suite benchmarks this checkout. Otherwise, the first `lib/`
+directory is the baseline. Each trial starts a fresh Ruby interpreter loading
+only its selected library. Trials alternate sequentially between libraries.
+All use the shipped pure-Ruby Snappy backend and the same input files.
 
-## CLI usage
+The default uses 20,000 rows and five repetitions per scenario, aiming for roughly
+30 seconds per library; comparisons take longer. `--long` uses one million rows
+and five repetitions with no time cap. Write inputs are fully materialized before
+timing, so long runs need more memory.
 
-```sh
-ruby benchmark/suite.rb [options]
-ruby benchmark/suite.rb --help
-```
+## Options
 
-| Option | Purpose |
-|---|---|
-| `-h`, `--help` | Print usage and exit without running benchmarks. |
-| `--long` | Use 1,000,000 rows and five repetitions, with no time cap. |
-| `--corpus DIR` | Generate or reuse compatible input files in this directory. |
-| `--output DIR` | Save results in a new or empty directory; defaults to a retained temporary directory. |
-| `--implementation-file FILE` | Load a trusted Ruby file registering comparison setups. |
+- `--corpus DIR`: override the shared input location.
+- `--output DIR`: save logs in a new or empty directory; otherwise retain a unique
+  temporary directory and print its path.
+- `--long`: run the larger workload.
+- `--help`: print usage.
 
-Options can be combined:
-
-```sh
-ruby benchmark/suite.rb --long --corpus /tmp/herringbone-inputs --output /tmp/herringbone-long-run
-```
+By default, inputs live under `$(git rev-parse --git-common-dir)/benchmark/`,
+shared by all worktrees. Settings select separate cache directories. Generation
+is locked; inputs are checked by row count. If the recipe changes, remove the
+printed corpus directory or choose a fresh `--corpus` directory to regenerate.
+These generated inputs are not committed.
 
 ## Scenarios
 
-Nine scenarios cover:
+- Typed and coercible writes.
+- Reads as individual rows, row batches, columnar batches and selected columns.
+- Selected-row replacement, whole-column replacement and deletion.
+- Combining identical schemas, schema union and schema intersection.
 
-- Typed writes.
-- Coercible writes.
-- Reads.
-- Selected-row replacement.
-- Whole-column replacement.
-- Deletion.
-- Combining identical schemas.
-- Combining schemas by union.
-- Combining schemas by intersection.
+Inputs include numeric, text, binary and temporal columns, nulls and older
+schemas. Four disjoint shards and two older-schema variants exercise both
+compatible copying and schema reconciliation.
 
-Inputs include:
+## Results
 
-- Numeric columns.
-- Text columns.
-- Binary columns.
-- Temporal columns.
-- Nulls.
-- Legacy schemas.
+Check `summary.json` for overall success. `results.jsonl` retains each job's
+measurements, stderr and exit status. Failed output remains for inspection;
+successful temporary output is removed. Independent jobs continue after failures.
 
-## Reuse the inputs
+The terminal prints a Markdown table, for example (illustrative numbers):
 
-```sh
-ruby benchmark/suite.rb --corpus /tmp/herringbone-inputs --output /tmp/herringbone-run-1
-ruby benchmark/suite.rb --corpus /tmp/herringbone-inputs --output /tmp/herringbone-run-2
-```
+| Scenario | Library | Min seconds | Rows/s | Allocations | Peak RSS MiB | Delta | Samples |
+|---|---|---:|---:|---:|---:|---:|---:|
+| read | /baseline/lib | 0.200 | 100000 | 300000 | 70.0 | +0.0% | 5/5 |
+| read | /candidate/lib | 0.180 | 111111 | 280000 | 68.0 | -10.0% | 5/5 |
 
-The first run generates the corpus; the second checks and reuses it. Output
-directories must be new or empty, and parent directories must exist. Incompatible
-or damaged corpora are refused; use a new directory to regenerate them. Without
-these options, the script prints a retained temporary directory. Remove it when finished.
+Time is the minimum successful sample; negative delta means faster than baseline.
+Allocations come from that fastest sample. Peak RSS is the maximum worker peak
+across successful samples, including startup, input materialization and checking.
+Missing RSS support is shown as `n/a`. Incomplete sample counts or failed jobs
+invalidate the overall run even when a timing is available.
 
-## Compare an implementation
-
-Save this as `/tmp/native-snappy.rb`, with the optional `snappy` gem installed:
-
-```ruby
-BenchmarkSuite.register_implementation("native-snappy") do
-  require "snappy"
-  Herringbone::Codecs::Snappy.backend = :native
-  {"gem_version" => Gem.loaded_specs.fetch("snappy").version.to_s}
-end
-```
-
-Then run:
-
-```sh
-ruby benchmark/suite.rb --implementation-file /tmp/native-snappy.rb
-```
-
-`native-snappy` names the comparison. Before each candidate trial, the runner calls
-the block, then times the scenario. The returned Hash records the installed codec
-version under `backend.custom.gem_version` in the trial log.
-
-The runner first loads the file just to discover its registered names. Keep requires
-and implementation changes **inside the block** so they apply only to that named
-implementation. Top-level code also runs during discovery and for every candidate
-in the file. Each trial gets a fresh process; the `ruby` baseline never loads this file.
-
-Return a JSON-compatible Hash to record extra details, or `nil` when none are needed.
-
-## Read the results
-
-Check that `summary.json` has `"passed": true`. The terminal shows medians and ranges,
-for example from a 20,000-row local run:
-
-```text
-write_typed        ruby               0.647s [  0.616,   0.652]    30930 rows/s (3 samples)
-  Writer-active: 0.600s [0.568, 0.603]
-```
-
-Here the median write took 0.647 seconds; the three samples ranged from 0.616 to
-0.652 seconds. Writer-active time excludes record preparation, while still
-including conversion, encoding, compression, IO and GC during writer work.
-
-`results.jsonl` has one job per line. A write trial looks like:
-
-```text
-{
-  ...
-  "scenario": "write_typed",
-  "implementation": "ruby",
-  "passed": true,
-  "records": [
-    ...
-    {"event": "measured", "seconds": 0.647..., "writer_active_seconds": 0.600..., ...},
-    ...
-  ],
-  ...
-}
-```
-
-- Operation wall/CPU time, allocations and rows/s exclude startup and validation.
-  Peak RSS covers the entire worker, including startup and validation.
-- Every output is checked for schema, values, order and row count. All repetitions
-  are retained; a failure or detected source change makes the command exit nonzero.
-- Successful trial files are removed; corpus files, logs and failed trial files
-  remain. Filesystem caches are not flushed and files are not fsynced.
+Operation wall time, CPU and allocations exclude input materialization and output
+validation. Full command time includes preparation and validation. Only row counts
+are checked; this is not a substitute for the library's correctness tests.
+Filesystem caches are not flushed, writes are not fsynced and all repetitions
+are retained. Set JIT options through `RUBYOPT` so every worker inherits them. Flags passed
+only to the parent Ruby command are not forwarded to workers.
