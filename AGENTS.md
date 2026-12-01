@@ -32,6 +32,20 @@ constants and declare `VERSION` as a plain `String`, so bumping the version need
 `sig/manifest.yaml` is written by hand: it lists the standard libraries the RBS refers to, as
 `RBS_LIBRARIES` in the `Rakefile` does.
 
+## Benchmarks
+
+`duel/` holds the performance benchmarks, which [Duel](https://github.com/sferik/duel-ruby) runs on
+two versions of the library and fails when the candidate is slower. Read `duel/README.md` before
+touching them, and follow the skill in [llm/skills/benchmarking](llm/skills/benchmarking/SKILL.md)
+when comparing versions. For a benchmark-only change, `bundle exec duel --force` compares identical
+library code, and that is the check such a change has to clear: `--force` only bypasses change
+detection, so once `lib/` differs it compares against the real baseline like any other run. The
+benchmarks measure both versions, so they may only use API the baseline also has. Duel needs Ruby
+3.4+ and is in the bundle only there; `rake` and `rake test` work without it.
+
+`benchmark/` is a different thing: hand-run scripts that measure Herringbone against other
+libraries or in settings Duel cannot reach, with a bundle of their own. Nothing checks them.
+
 ## CHANGELOG
 
 `CHANGELOG.md` lists user-visible changes per version, newest first. Add the entry in the same

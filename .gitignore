@@ -5,7 +5,7 @@
 /pkg/
 *.gem
 
-# Scratch and benchmark output (fixtures live in test/fixtures and are tracked explicitly)
+# Scratch and benchmark output (fixtures live in test/fixtures and duel/corpus, tracked explicitly)
 /tmp/
 /bench.*
 /*.parquet
