@@ -57,4 +57,20 @@ namespace :types do
   end
 end
 
+namespace :duel do
+  desc "Regenerate the Parquet inputs the benchmarks read (duel/corpus), with this tree's writer"
+  task :corpus do
+    $LOAD_PATH.unshift File.expand_path("lib", __dir__)
+    require "herringbone"
+    require_relative "duel/duel_helper"
+    Corpus.generate!
+    puts "Wrote #{Corpus.files.size} shards to #{Corpus::DIRECTORY}"
+  end
+end
+
+if Gem.loaded_specs.key?("duel")
+  require "duel/rake_task"
+  Duel::RakeTask.new
+end
+
 task default: [:test, :"standard:fix", :"yard:lint", :types]
