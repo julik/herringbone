@@ -14,6 +14,8 @@ module Herringbone
     #
     # @api private
     module Zstd
+      autoload :SequenceDecoder, File.expand_path("zstd/sequence_decoder", __dir__)
+
       # Raised for corrupt, truncated or unsupported Zstandard input, and for input that
       # decompresses to more than the expected size.
       class Error < StandardError; end
@@ -157,6 +159,14 @@ module Herringbone
         # @return [Boolean] whether every bit was read, and no more
         def finished?
           @nbits == 0 && @pos == @start && @overflow == 0
+        end
+
+        # Cursor and buffered bits for a decoder taking over the stream
+        #
+        # @return [Array(String, Integer, Integer, Integer, Integer, Integer)] source, start,
+        #   cursor, available bits, buffered value and overflow
+        def snapshot
+          [@src, @start, @pos, @nbits, @bits, @overflow]
         end
 
         private
@@ -386,88 +396,8 @@ module Herringbone
         # @param literals [String] decoded literals, which the sequences copy from in order
         # @return [void]
         def execute_sequences(bits, count, literals)
-          ll_t = @ll_table
-          of_t = @of_table
-          ml_t = @ml_table
-          ll_state = bits.read(ll_t.log)
-          of_state = bits.read(of_t.log)
-          ml_state = bits.read(ml_t.log)
-          r1, r2, r3 = @reps
-          out = @out
-          base = @base
-          limit = @limit
-          lit_pos = 0
-          lit_size = literals.bytesize
-          i = 0
-          while i < count
-            of_code = of_t.symbols[of_state]
-            ll_code = ll_t.symbols[ll_state]
-            ml_code = ml_t.symbols[ml_state]
-            offset_value = (1 << of_code) + bits.read(of_code)
-            match_len = ML_BASE[ml_code] + bits.read(ML_BITS[ml_code])
-            lit_len = LL_BASE[ll_code] + bits.read(LL_BITS[ll_code])
-
-            if offset_value > 3
-              offset = offset_value - 3
-              r3 = r2
-              r2 = r1
-              r1 = offset
-            else
-              case offset_value - ((lit_len == 0) ? 0 : 1)
-              when 0
-                offset = r1
-              when 1
-                offset = r2
-                r2 = r1
-                r1 = offset
-              when 2
-                offset = r3
-                r3 = r2
-                r2 = r1
-                r1 = offset
-              else
-                offset = r1 - 1
-                raise Error, "Zstandard sequence #{i} repeats an offset of 0" if offset == 0
-                r3 = r2
-                r2 = r1
-                r1 = offset
-              end
-            end
-
-            i += 1
-            if i < count
-              ll_state = ll_t.base[ll_state] + bits.read(ll_t.nbits[ll_state])
-              ml_state = ml_t.base[ml_state] + bits.read(ml_t.nbits[ml_state])
-              of_state = of_t.base[of_state] + bits.read(of_t.nbits[of_state])
-            end
-            raise Error, "Zstandard sequences bitstream is too short for #{count} sequences" if bits.overflowed?
-
-            if lit_pos + lit_len > lit_size
-              raise Error, "Zstandard sequence #{i - 1} needs #{lit_len} literals, but only #{lit_size - lit_pos} are left"
-            end
-            at = out.bytesize
-            if at + lit_len + match_len > limit
-              raise Error, "Zstandard data decompresses to more than the #{limit} bytes expected"
-            end
-            out << literals.byteslice(lit_pos, lit_len) if lit_len > 0
-            lit_pos += lit_len
-            at += lit_len
-            if offset > at - base
-              raise Error, "Zstandard sequence #{i - 1} copies from #{offset} bytes back, but the frame has only #{at - base} bytes so far"
-            end
-            if offset >= match_len
-              out << out.byteslice(at - offset, match_len)
-            else
-              pattern = out.byteslice(at - offset, offset)
-              out << (pattern * (match_len / offset)) << pattern.byteslice(0, match_len % offset)
-            end
-          end
-
-          raise Error, "Zstandard sequences bitstream has bits left after #{count} sequences" unless bits.finished?
-          @reps = [r1, r2, r3]
-          rest = lit_size - lit_pos
-          emit(rest)
-          out << literals.byteslice(lit_pos, rest) if rest > 0
+          @reps = SequenceDecoder.new(bits, @ll_table, @of_table, @ml_table, @reps)
+            .decode(count, literals, @out, @base, @limit)
         end
 
         # @param pos [Integer] offset of the literals section
