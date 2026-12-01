@@ -32,12 +32,13 @@ for each sample, judged on CPU time and peak memory, guarding the cost and the f
 autoload graph in `lib/herringbone.rb`.
 
 Instructions and allocations are the signals worth having - both are all but noise-free, where CPU
-time on this workload often cannot resolve 2% at all. **Instructions come from hardware counters
-that CI runners generally do not offer**, so on GitHub Actions expect CPU time and allocations only.
-That leaves allocations carrying the guard there, which is tolerable for a pure-Ruby library where
-almost anything slower also allocates more, but it has a hole: a regression that costs CPU without
-allocating can come back `unsettled`, and an unsettled timing does not fail the run. Treat
-`unsettled` as something to look into locally, not as a pass.
+time on this workload often cannot resolve 2% at all. **Instructions come from hardware counters,
+which GitHub's runners do not offer**: the Perf workflow judges CPU time and allocations only, with
+CPU intervals around three points wide against a 1.02 limit. So allocations carry the guard in CI,
+which is tolerable for a pure-Ruby library where almost anything slower also allocates more, but it
+has a hole: a regression that costs CPU without allocating can come back `unsettled`, and an
+unsettled timing does not fail the run. Treat `unsettled` as something to look into locally, not as
+a pass, and do a local run before trusting a green Perf job on a change meant to be faster.
 
 A deliberate 5% slowdown in `Reader#build_rows` (swapping its `while` loop for `each_with_index`)
 was caught on all three row-building read benchmarks and not on `read: columnar batches`, which does
