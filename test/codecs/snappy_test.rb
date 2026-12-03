@@ -84,8 +84,9 @@ class SnappyTest < Minitest::Test
   end
 
   def test_copy_with_4_byte_offset
-    # "abcd" then copy len 4 at offset 4 using the 4-byte offset form
+    # "abcd" then copy len 4 (and len 2) at offset 4 using the 4-byte offset form
     assert_equal "abcdabcd", Snappy.decompress("\x08\x0Cabcd\x0F\x04\x00\x00\x00".b)
+    assert_equal "abcdab", Snappy.decompress("\x06\x0Cabcd\x07\x04\x00\x00\x00".b)
   end
 
   def test_literal_length_encodings
@@ -116,6 +117,7 @@ class SnappyTest < Minitest::Test
       "\x05\x10ab".b,             # literal overruns input
       "\x05\xF0".b,               # truncated literal length byte
       "\x04\x00a\x01".b,          # truncated copy
+      "\x04\x00a\x03\x01\x00\x00".b, # truncated copy with 4-byte offset
       "\x04\x00a\x01\x00".b,      # copy offset 0
       "\x08\x00a\x01\x02".b,      # copy offset beyond output
       "\x03\x00a".b,              # output shorter than declared

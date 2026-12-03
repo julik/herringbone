@@ -111,6 +111,10 @@ class LZ4Test < Minitest::Test
     roundtrip(semi)
   end
 
+  def test_roundtrips_length_extension_of_exactly_255
+    roundtrip(Random.new(5).bytes(15 + 255))
+  end
+
   def test_roundtrips_long_offsets_beyond_window
     rng = Random.new(3)
     chunk = rng.bytes(1000)
@@ -258,5 +262,35 @@ class LZ4Test < Minitest::Test
     assert_raises(LZ4::Error) { LZ4.decompress_frame(frame(0x00, []), 0) } # bad version
     assert_raises(LZ4::Error) { LZ4.decompress_frame(frame(0x60, [["abc", true]])[0..-3], 3) }
     assert_raises(LZ4::Error) { LZ4.decompress_frame([0xDEADBEEF].pack("V"), 3) }
+  end
+
+  def test_frame_truncations
+    magic = [0x184D2204].pack("V")
+    valid = frame(0x60, [["abc", true]])
+    [
+      valid + magic[0, 2],                       # partial magic of a second frame
+      [0x184D2A50].pack("V") + "\x00\x00\x00".b, # partial skippable frame size
+      [0x184D2A50, 10].pack("VV") + "xyz",       # skippable frame runs past the end
+      magic,                                     # no frame descriptor
+      magic + "\x60\x40\x00".b + [8].pack("V") + "\x10a\x01".b # compressed block runs past the end
+    ].each do |bad|
+      assert_raises(LZ4::Error, bad.inspect) { LZ4.decompress_frame(bad, 10) }
+    end
+  end
+
+  def test_frame_with_only_an_empty_skippable_frame
+    assert_equal "", LZ4.decompress_frame([0x184D2A50, 0].pack("VV"), 10)
+  end
+
+  def test_frame_rejects_bad_magic_before_a_valid_frame
+    assert_raises(LZ4::Error) { LZ4.decompress_frame([0xDEADBEEF].pack("V") + frame(0x60, [["abc", true]])[4..], 3) }
+  end
+
+  def test_frame_rejects_dictionary_flag
+    assert_raises(LZ4::Error) { LZ4.decompress_frame(frame(0x61, [["abc", true]]), 3) }
+  end
+
+  def test_frame_rejects_uncompressed_block_over_limit
+    assert_raises(LZ4::Error) { LZ4.decompress_frame(frame(0x60, [["plain bytes", true]]), 10) }
   end
 end
