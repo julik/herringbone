@@ -172,6 +172,7 @@ class CombineTest < Minitest::Test
         with nulls and widen the others, or schema: :intersect to keep only the fields all inputs have.
       MESSAGE
       assert_equal [2, 3, 3, 3, 3, 4, 5], error.conflicts.map(&:input)
+      assert_equal ["string", "nullable", nil, "timestamp(millis, UTC)", nil, nil, nil], error.conflicts.map(&:right)
       assert_kind_of Herringbone::Error, error
       chosen = [0, 1, 4, 5].map { |k| ios[k] }
       report = Herringbone.combine(chosen, out = StringIO.new("".b), schema: SCHEMA)
@@ -307,8 +308,40 @@ class CombineTest < Minitest::Test
       the fields all inputs have.
     MESSAGE
     assert_equal [0, 0, 0, 0, 0, 0, 1, 2], error.conflicts.map(&:input)
+    assert_equal [nil, "int64", "nullable", nil, nil, nil, "string", "phone"], error.conflicts.map(&:right)
     error = assert_raises(Herringbone::IncompatibleSchema) { combine([file(0...10)], schema: Herringbone::Schema.define { |s| s.int64 :id, null: false }) }
     assert_match(/\AThe input does not fit the schema \(given as schema:\):\n/, error.message)
+  end
+
+  def test_different_field_ids_do_not_combine
+    a = write_to_string(Herringbone::Schema.define { |s| s.int64 :id, field_id: 1 }, [{"id" => 1}])
+    b = write_to_string(Herringbone::Schema.define { |s| s.int64 :id, field_id: 2 }, [{"id" => 2}])
+    error = assert_raises(Herringbone::IncompatibleSchema) { combine([a, b]) }
+    assert_equal [["id", "field_id 1", "field_id 2", nil]], error.conflicts.map { |c| [c.path, c.left, c.right, c.reason] }
+  end
+
+  def test_conflicts_inside_lists_and_maps_name_the_member
+    a = write_to_string(Herringbone::Schema.define { |s|
+      s.list :tags, :int32
+      s.map :scores, :string, :int32
+      s.map :names, :int32, :string
+    }, [{"tags" => [1], "scores" => {"a" => 1}, "names" => {1 => "a"}}])
+    b = write_to_string(Herringbone::Schema.define { |s|
+      s.list :tags, :string
+      s.map :scores, :string, :string
+      s.map :names, :string, :string
+    }, [{"tags" => ["x"], "scores" => {"a" => "b"}, "names" => {"1" => "a"}}])
+    error = assert_raises(Herringbone::IncompatibleSchema) { combine([a, b]) }
+    assert_equal ["tags.element", "scores.value", "names.key"], error.conflicts.map(&:path)
+  end
+
+  def test_timestamps_in_another_unit_are_encoded_again
+    millis = Herringbone::Schema.define { |s| s.local_timestamp :at, unit: :millis }
+    micros = Herringbone::Schema.define { |s| s.local_timestamp :at, unit: :micros }
+    at = Time.utc(2026, 1, 2, 3, 4, 5.678r)
+    out, report = combine([write_to_string(millis, [{"at" => at}]), write_to_string(micros, [{"at" => at}])], schema: :union)
+    assert_equal({copied: 1, rewritten: 1}, report.row_groups)
+    assert_equal [at, at], reader_for(out).read.map { |r| r["at"].utc }
   end
 
   def test_combine_with_a_union_schema_widens_types
@@ -395,6 +428,10 @@ class CombineTest < Minitest::Test
     error = assert_raises(ArgumentError) { Herringbone.combine(StringIO.new(file(0...10)), StringIO.new) }
     assert_match "takes an Enumerable of IOs or Herringbone::Readers", error.message
     assert_raises(ArgumentError) { Herringbone.combine(reader_for(file(0...10)), StringIO.new) }
+    unseekable = Object.new
+    def unseekable.read(*) = nil
+    error = assert_raises(ArgumentError) { Herringbone.combine([unseekable], StringIO.new) }
+    assert_match "Input 0 is a Object, not an IO or a Herringbone::Reader", error.message
     error = assert_raises(ArgumentError) { Herringbone.combine([StringIO.new(file(0...10)), "b.parquet"], StringIO.new) }
     assert_equal "Input 1 is a String, not an IO or a Herringbone::Reader; Herringbone does not open files by path, " \
       "pass File.open(path, \"rb\")", error.message
@@ -448,6 +485,7 @@ class CombineTest < Minitest::Test
     reader = Herringbone::Reader.new(StringIO.new(out), decryption: {footer_key: KEY})
     assert_equal canonical_lines(SCHEMA, rows(100...200) + rows(0...100)), canonical_lines(SCHEMA, reader.read)
     assert reader.encryption[:columns].values.all? { |c| c[:key] == :footer }
+    assert reader.bloom_filter(0, "email"), "encoded again, email keeps its bloom filter"
     assert_raises(Herringbone::DecryptionError) { combine([encrypted]) }
 
     out, report = combine([file(100...200), encrypted], decryption: {footer_key: KEY}, encryption: false)
@@ -511,6 +549,14 @@ class CombineTest < Minitest::Test
     out = StringIO.new("".b)
     Herringbone.combine(readers.call, out, encryption: false)
     assert_equal canonical_lines(SCHEMA, rows(0...150)), canonical_lines(SCHEMA, reader_for(out.string).read)
+  end
+
+  def test_columns_encrypted_with_the_footer_key_are_inherited
+    settings = {footer_key: KEY, columns: {"email" => :footer}}
+    out, = combine([file(0...100, encryption: settings)], decryption: {footer_key: KEY})
+    reader = Herringbone::Reader.new(StringIO.new(out), decryption: {footer_key: KEY})
+    assert_equal ["email"], reader.encryption[:columns].keys
+    assert_equal canonical_lines(SCHEMA, rows(0...100)), canonical_lines(SCHEMA, reader.read)
   end
 
   def test_only_encrypted_columns_are_re_encoded

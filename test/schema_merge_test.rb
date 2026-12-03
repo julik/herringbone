@@ -378,6 +378,14 @@ class SchemaMergeTest < Minitest::Test
     assert_raises(Herringbone::IncompatibleSchema) { leaf(:int32, field_id: 1) & leaf(:int32, field_id: 2) }
   end
 
+  def test_enum_values_survive_a_legacy_annotation
+    legacy = raw_leaf(type: T::BYTE_ARRAY, converted_type: C::ENUM, enum_values: %w[open closed])
+    logical = define { |s| s.enum :v, values: %w[open closed], parquet_enum: true }
+    merged = legacy + logical
+    assert_equal %w[open closed], merged.fields[0].node.enum_values
+    assert_equal logical.fields[0].node.signature, merged.fields[0].node.signature
+  end
+
   def test_enum_values_are_kept_only_when_both_sides_agree
     open_closed = define { |s| s.enum :status, values: %w[open closed] }
     other = define { |s| s.enum :status, values: %w[open closed pending] }
@@ -519,6 +527,43 @@ class SchemaMergeTest < Minitest::Test
     assert_equal :required, merged.columns[0].node.repetition
   end
 
+  def test_map_values_that_do_not_fit
+    a = define { |s| s.map :scores, :string, :int32 }
+    b = define { |s| s.map :scores, :string, :string }
+    error = assert_raises(Herringbone::IncompatibleSchema) { a + b }
+    assert_equal ["scores.value"], error.conflicts.map(&:path)
+    error = assert_raises(Herringbone::IncompatibleSchema) { define { |s| s.map :scores, :int32, :string } + b }
+    assert_equal ["scores.key"], error.conflicts.map(&:path)
+  end
+
+  def test_merged_maps_take_the_standard_layout
+    custom = Schema.new(Node.new(name: "schema", repetition: :required, children: [
+      Node.new(name: "scores", repetition: :optional, converted_type: C::MAP, children: [
+        Node.new(name: "entries", repetition: :repeated, children: [
+          Node.new(name: "k", repetition: :optional, **Herringbone::Types.physical_attributes(:string)),
+          Node.new(name: "v", repetition: :optional, **Herringbone::Types.physical_attributes(:int32))
+        ])
+      ])
+    ]))
+    merged = custom + define { |s| s.map :scores, :string, :int64 }
+    key, value = merged.fields[0].node.children[0].children
+    assert_equal ["key", :required], [key.name, key.repetition]
+    assert_equal "value", value.name
+    assert_equal define { |s| s.map :scores, :string, :int64 }, merged
+  end
+
+  def test_lists_merged_with_themselves_keep_their_layout
+    pyarrow = Schema.new(Node.new(name: "schema", repetition: :required, children: [
+      Node.new(name: "tags", repetition: :optional, logical_type: Herringbone::Format::LogicalType.new(list: Herringbone::Format::ListType.new),
+        converted_type: C::LIST, children: [
+          Node.new(name: "list", repetition: :repeated, children: [
+            Node.new(name: "item", repetition: :optional, **Herringbone::Types.physical_attributes(:string))
+          ])
+        ])
+    ]))
+    assert_equal [%w[tags list item]], (pyarrow + pyarrow).columns.map(&:path)
+  end
+
   def test_maps_of_structs_merge_their_members
     a = define { |s| s.map(:things, :string, :struct) { |things| things.int32 :a } }
     b = define { |s| s.map(:things, :string, :struct) { |things| things.int32 :b } }
@@ -564,6 +609,8 @@ class SchemaMergeTest < Minitest::Test
     error = assert_raises(Herringbone::IncompatibleSchema) { define { |s| s.int32 :id } + repeated }
     assert_equal "v: absent vs repeated int32 (a repeated field cannot be null, so both schemas need it)", error.conflicts[0].to_s
     assert_equal define { |s| s.int32 :id }, repeated & define { |s| s.int32 :id }
+    error = assert_raises(Herringbone::IncompatibleSchema) { repeated + define { |s| s.int32 :id } }
+    assert_equal "v: repeated int32 vs absent (a repeated field cannot be null, so both schemas need it)", error.conflicts[0].to_s
   end
 
   def test_different_kinds_of_field
