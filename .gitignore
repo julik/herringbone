@@ -13,6 +13,7 @@
 /benchmark/*.log
 
 # Local tool state
+/.mutineer/
 /.claude/*
 !/.claude/skills/
 .DS_Store

@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "bigdecimal"
+
 module Herringbone
   # Writes rows whose schema is inferred from the rows themselves, reading them only once: the
   # first Schema::INFER_SAMPLE rows are held back, the schema is built from them, and then they and
