@@ -302,7 +302,7 @@ class VisualizerTest < Minitest::Test
     id, tag, bin, none = data["row_groups"][0]["chunks"]
     assert_equal [id["bloom"][0], 47], id["bloom"]
     refute tag.key?("bloom")
-    [id, tag, bin].each { |c| refute c.key?("idx_mm") || c.key?("crc_bad"), c.keys.inspect }
+    [id, tag, bin].each { |c| refute c.key?("idx_mm") || c.key?("crc_bad") || c.key?("kv"), c.keys.inspect }
     dictionary, page, = id["pages"]
     assert_nil dictionary.last
     assert_equal "def RLE, rep RLE", page.last
