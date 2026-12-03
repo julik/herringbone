@@ -13,6 +13,8 @@
   footer metadata that cannot be written.
 - The gem ships its type signatures: `sig/herringbone.rbs` for RBS tools such as Steep (now valid
   under `rbs validate`) and `rbi/herringbone.rbi` for Sorbet.
+- `Herringbone.write` infers a column mixing Integers and Floats without raising `NameError` when
+  the application has not loaded `bigdecimal` itself.
 - **Breaking:** `Herringbone::SimpleWriter` is removed: use `Herringbone::Writer.open` with
   `headers:` (and `encryption:` instead of `encrypt!(key:)`).
 - **Breaking:** `Herringbone::Inspector::ArrowSchema`, `Herringbone::Redaction::Statement`,

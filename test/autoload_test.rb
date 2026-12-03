@@ -54,6 +54,10 @@ class AutoloadTest < Minitest::Test
     assert_includes encrypted["files"], "herringbone/encryption"
   end
 
+  def test_inference_works_before_bigdecimal_is_loaded
+    loaded_after("Herringbone.write(StringIO.new, [{a: 1.5}, {a: 2}])")
+  end
+
   def test_eager_load_loads_everything
     all = Dir[File.join(LIB, "**", "*.rb")].map { |f| f.delete_prefix("#{LIB}/").delete_suffix(".rb") }.sort
     assert_equal all, loaded_after("Herringbone.eager_load!")["files"]

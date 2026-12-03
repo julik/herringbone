@@ -4,6 +4,7 @@ require_relative "test_helper"
 require "open3"
 require "tmpdir"
 require "json"
+require "bigdecimal"
 
 # ColumnIndex / OffsetIndex written by the Writer
 class PageIndexTest < Minitest::Test
