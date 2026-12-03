@@ -529,7 +529,7 @@ class WriterTest < Minitest::Test
     w = Herringbone::Writer.new(io, schema)
     w << {"a" => 1, "l" => [1, 2], "b" => 2}
     assert_raises(Herringbone::EncodeError) { w << {"a" => 3, "l" => [[3]], "b" => 4} }
-    assert_raises(Herringbone::EncodeError) { w << {"a" => 3, "l" => [3], "b" => nil} }
+    assert_raises(Herringbone::EncodeError) { w << {"a" => 3, "l" => [nil], "b" => nil} }
     w << {"a" => nil, "l" => [6, 7], "b" => 6}
     w.close
     assert_equal [{"a" => 1, "l" => [1, 2], "b" => 2}, {"a" => nil, "l" => [6, 7], "b" => 6}], reader_for(io.string).read
