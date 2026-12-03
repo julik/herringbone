@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "bigdecimal"
+require "date"
 
 module Herringbone
   # A Parquet schema. Holds two views of the same tree:
