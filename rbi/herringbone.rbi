@@ -1302,6 +1302,13 @@ module Herringbone
         sig { returns(T::Boolean) }
         def finished?; end
 
+        # Cursor and buffered bits for a decoder taking over the stream
+        # 
+        # _@return_ — source, start,
+        # cursor, available bits, buffered value and overflow
+        sig { returns([String, Integer, Integer, Integer, Integer, Integer]) }
+        def snapshot; end
+
         sig { void }
         def refill; end
       end
@@ -1448,6 +1455,53 @@ module Herringbone
         # _@return_ — the literals, and the offset just past the section
         sig { params(pos: Integer, stop: Integer).returns([String, Integer]) }
         def read_literals(pos, stop); end
+      end
+
+      # Decodes a sequence block and appends its literals and matches to the frame's output
+      # 
+      # @api private
+      class SequenceDecoder
+        # _@param_ `bits` — newly opened sequences bitstream
+        # 
+        # _@param_ `ll_table` — literal length codes
+        # 
+        # _@param_ `of_table` — offset codes
+        # 
+        # _@param_ `ml_table` — match length codes
+        # 
+        # _@param_ `reps` — repeat offsets carried from the previous block
+        sig do
+          params(
+            bits: BackwardBits,
+            ll_table: FSETable,
+            of_table: FSETable,
+            ml_table: FSETable,
+            reps: T::Array[Integer]
+          ).void
+        end
+        def initialize(bits, ll_table, of_table, ml_table, reps); end
+
+        # _@param_ `count` — number of sequences in the block
+        # 
+        # _@param_ `literals` — decoded literals to copy in sequence order
+        # 
+        # _@param_ `out` — binary output to append to
+        # 
+        # _@param_ `base` — start of this frame in the output
+        # 
+        # _@param_ `limit` — size the output may not exceed
+        # 
+        # _@return_ — repeat offsets for the next block
+        sig do
+          params(
+            count: Integer,
+            literals: String,
+            out: String,
+            base: Integer,
+            limit: Integer
+          ).returns(T::Array[Integer])
+        end
+        def decode(count, literals, out, base, limit); end
       end
     end
 

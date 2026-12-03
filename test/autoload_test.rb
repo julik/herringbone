@@ -60,6 +60,6 @@ class AutoloadTest < Minitest::Test
 
   def test_eager_load_loads_everything
     all = Dir[File.join(LIB, "**", "*.rb")].map { |f| f.delete_prefix("#{LIB}/").delete_suffix(".rb") }.sort
-    assert_equal all, loaded_after("Herringbone.eager_load!")["files"]
+    assert_equal all, loaded_after("$LOAD_PATH.delete(#{LIB.inspect}); Herringbone.eager_load!")["files"]
   end
 end
