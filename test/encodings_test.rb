@@ -113,6 +113,19 @@ class RLEEncodingTest < Minitest::Test
     assert_raises(Herringbone::FormatError) { RLE.decode_hybrid(enc, 0, enc.bytesize, 1, 9) }
   end
 
+  def test_decode_hybrid_stops_at_limit
+    # Two RLE runs of one value each, the second past the limit
+    data = [2, 5, 2, 7].pack("C*")
+    assert_raises(Herringbone::FormatError) { RLE.decode_hybrid(data, 0, 2, 3, 2) }
+  end
+
+  def test_decode_hybrid_drops_values_past_count
+    assert_equal [3, 3, 3], RLE.decode_hybrid([20, 3].pack("C*"), 0, 2, 2, 3)
+    # A bit-packed group of 8, then a run of four 3s
+    data = [3, 0b11100100, 0b11100100, 8, 3].pack("C*")
+    assert_equal [0, 1, 2, 3, 0, 1, 2, 3, 3, 3], RLE.decode_hybrid(data, 0, data.bytesize, 2, 10)
+  end
+
   def test_legacy_bit_packed
     # MSB-first: values 0..7 with width 3 -> 000 001 010 011 100 101 110 111
     data = ["000001010011100101110111"].pack("B*")
@@ -223,6 +236,12 @@ class DeltaEncodingTest < Minitest::Test
     end
   end
 
+  def test_length_byte_array_rejects_missing_lengths_and_overruns
+    enc = Delta.encode_length_byte_array(["abc"])
+    assert_raises(Herringbone::FormatError) { Delta.decode_length_byte_array(enc, 0, 2) }
+    assert_raises(Herringbone::FormatError) { Delta.decode_length_byte_array(enc.byteslice(0, enc.bytesize - 1), 0, 1) }
+  end
+
   def test_byte_array
     [[], [""], ["", "a", ""], %w[apple application apply apt banana band bandana],
       ["same", "same", "same"], ["abc", "ab", "a", ""], ["prefix\x00\xFF".b, "prefix\x00\xFE".b],
@@ -253,6 +272,15 @@ class DeltaEncodingTest < Minitest::Test
     enc = Delta.encode_binary_packed([0, -1], 32) + Delta.encode_length_byte_array(["abc", "x"])
     decoder = Herringbone::Reader::PageStream::DeltaByteArrayDecoder.new(enc, 0)
     assert_raises(Herringbone::FormatError) { decoder.read(2) }
+  end
+
+  def test_plain_byte_array_skip_stops_at_the_page_end
+    decoder = ->(data) { Herringbone::Reader::PageStream::ByteArrayDecoder.new(data.b, 0) }
+    ends_empty = decoder.call([3].pack("V") + "abc" + [0].pack("V"))
+    ends_empty.skip(2)
+    assert_raises(Herringbone::FormatError) { ends_empty.skip(1) }
+    assert_raises(Herringbone::FormatError) { decoder.call("\x01\x00").skip(1) }
+    assert_raises(Herringbone::FormatError) { decoder.call([5].pack("V") + "ab").skip(1) }
   end
 
   def test_length_byte_array_decodes_fewer_values_than_encoded

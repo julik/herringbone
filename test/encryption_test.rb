@@ -135,7 +135,7 @@ class EncryptionTest < Minitest::Test
   def test_fixture_aad_prefix_must_match
     name = "encrypt_columns_and_footer_disable_aad_storage.parquet.encrypted"
     error = assert_raises(Herringbone::DecryptionError) { encrypted_reader(fixture(name), {keys: ARROW_KEYS}) }
-    assert_match(/AAD prefix/, error.message)
+    assert_match(/AAD prefix it does not store: pass decryption: \{aad_prefix: \.\.\.\}/, error.message)
     assert_raises(Herringbone::DecryptionError) { encrypted_reader(fixture(name), {keys: ARROW_KEYS, aad_prefix: "other"}) }
     error = assert_raises(Herringbone::DecryptionError) do
       encrypted_reader(fixture("encrypt_columns_and_footer_aad.parquet.encrypted"), {keys: ARROW_KEYS, aad_prefix: "other"})
@@ -303,6 +303,7 @@ class EncryptionTest < Minitest::Test
       {footer_key: FOOTER_KEY, columns: {"ssn" => "x"}} => /key of ssn/,
       {footer_key: FOOTER_KEY, columns: {"ssn" => {key: SSN_KEY, metadata: "x"}}} => /unknown option metadata for ssn/,
       {footer_key: FOOTER_KEY, columns: {"ssn" => 42}} => /expected a key/,
+      {footer_key: FOOTER_KEY, columns: "ssn"} => /columns: expected a Hash, got String/,
       {footer_key: FOOTER_KEY, algorithm: :aes_cbc} => /algorithm must be/,
       {footer_key: FOOTER_KEY, store_aad_prefix: false} => /store_aad_prefix: false needs an aad_prefix/
     }.each do |settings, message|
@@ -329,6 +330,7 @@ class EncryptionTest < Minitest::Test
     assert_match(/aes_gcm footer=encrypted footer_key_metadata="footer" columns=ssn="ssn",address.city=footer aad_prefix="t"/, config.inspect)
     assert_equal config, Herringbone::EncryptionConfiguration.from(config.to_h)
     assert_same config, Herringbone::EncryptionConfiguration.from(config)
+    refute_equal config, Herringbone::EncryptionConfiguration.new(footer_key: FOOTER_KEY)
     assert_equal config, Herringbone::EncryptionConfiguration.from("footer_key" => FOOTER_KEY, "footer_key_metadata" => "footer",
       "columns" => {"ssn" => {"key" => SSN_KEY, "key_metadata" => "ssn"}, "address.city" => true}, "aad_prefix" => "t")
     assert Herringbone::EncryptionConfiguration.new(footer_key: FOOTER_KEY).uniform?
@@ -361,10 +363,13 @@ class EncryptionTest < Minitest::Test
     assert_equal 32, Herringbone::Key.generate.bytes.bytesize
     assert_equal 16, Herringbone::Key.generate(bits: 128, id: "x").bytes.bytesize
     refute_equal Herringbone::Key.generate, Herringbone::Key.generate
+    refute_equal Herringbone::Key.new(SSN_KEY, id: "a"), Herringbone::Key.new(SSN_KEY, id: "b")
     assert_same key, Herringbone::Key.from(key)
     assert_raises(ArgumentError) { Herringbone::Key.new("short") }
     assert_raises(ArgumentError) { Herringbone::Key.new(SSN_KEY, id: "") }
     assert_raises(ArgumentError) { Herringbone::Key.from_hex("xyz") }
+    assert_raises(ArgumentError) { Herringbone::Key.from_hex("zz" * 16) }
+    assert_equal key, Herringbone::Key.from_hex(" #{key.hex}\n")
     assert_raises(ArgumentError) { Herringbone::Key.generate(bits: 64) }
     assert_raises(ArgumentError) { Herringbone::Key.from(42) }
   end
@@ -503,6 +508,8 @@ class EncryptionTest < Minitest::Test
     assert_raises(ArgumentError) { encrypted_reader(bytes, {footer: FOOTER_KEY}) }
     assert_raises(ArgumentError) { encrypted_reader(bytes, {footer_key: "short"}) }
     assert_raises(ArgumentError) { encrypted_reader(bytes, {keys: "nope"}) }
+    error = assert_raises(ArgumentError) { encrypted_reader(bytes, {columns: "ssn"}) }
+    assert_match(/columns: expected a Hash, got String/, error.message)
     error = assert_raises(ArgumentError) { encrypted_reader(bytes, {keys: ->(_) { "short" }}) }
     assert_match(/keys: the key for the footer/, error.message)
   end
@@ -552,6 +559,14 @@ class EncryptionTest < Minitest::Test
     assert_equal({key: :footer, key_metadata: nil, readable: true}, info[:columns]["tags.list.element"])
     assert_nil info[:columns]["id"]
     assert reader.bloom_filter(0, "ssn"), "re-encoded chunks keep their bloom filter"
+  end
+
+  def test_redaction_keeps_columns_encrypted_with_the_footer_key_alone
+    bytes = write(rows(20), encryption: encrypted(columns: {"ssn" => :footer}))
+    out, = redact(bytes) { |r| r.where(id: 7).delete }
+    reader = encrypted_reader(out, keys)
+    assert_equal ["ssn"], reader.encryption[:columns].keys
+    assert_equal expected_rows(rows(20)).reject { |r| r["id"] == 7 }, reader.read
   end
 
   def test_redaction_takes_the_decryption_of_a_reader

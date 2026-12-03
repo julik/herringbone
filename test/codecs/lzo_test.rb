@@ -32,8 +32,20 @@ class LZOTest < Minitest::Test
     assert_equal lits, LZO.decompress_block("\x00\x00\x05".b + lits + EOS, 278)
   end
 
+  def test_decodes_empty_stream
+    assert_equal "", LZO.decompress_block(EOS, 0)
+  end
+
+  def test_decodes_short_match_after_literals
+    # 0x40 is the shortest M2 match: 3 bytes at distance 1
+    assert_equal "helloooo", LZO.decompress_block("\x16hello\x40\x00".b + EOS, 8)
+  end
+
   def test_accepts_non_binary_input
     assert_equal "hello", LZO.decompress_block("\x16hello".b.force_encoding(Encoding::UTF_8) + EOS, 5)
+    out = LZO.decompress_block("\x17h\u00E9llo".b.force_encoding(Encoding::UTF_8) + EOS, 6)
+    assert_equal Encoding::BINARY, out.encoding
+    assert_equal "h\u00E9llo".b, out
   end
 
   # -- decoder, streams from liblzo2 --
@@ -57,6 +69,12 @@ class LZOTest < Minitest::Test
     stream = fixture("text.lzo1x_1")
     [stream.bytesize - 1, stream.bytesize - 3, 100, 1, 0].each do |len|
       assert_raises(LZO::Error) { LZO.decompress_block(stream.byteslice(0, len), 29_578) }
+    end
+  end
+
+  def test_rejects_streams_truncated_inside_a_match
+    ["\x01", "\x21\x00", "\x40"].each do |match|
+      assert_raises(LZO::Error, match.inspect) { LZO.decompress_block("\x16hello".b + match.b, 10) }
     end
   end
 
@@ -89,6 +107,26 @@ class LZOTest < Minitest::Test
   def test_decompress_hadoop_falls_back_to_bare_stream
     data = fixture("text.bin")
     assert_equal data, LZO.decompress_hadoop(fixture("text.lzo1x_999"), data.bytesize)
+    assert_equal "", LZO.decompress_hadoop(EOS, 0)
+  end
+
+  def test_decompress_hadoop_with_empty_trailing_block
+    assert_equal "hello", LZO.decompress_hadoop([5].pack("N") + hadoop_chunk("\x16hello".b + EOS) + [0].pack("N"), 5)
+  end
+
+  def test_decompress_hadoop_rejects_bad_framing
+    hello = "\x16hello".b + EOS
+    [
+      [[5].pack("N") + hadoop_chunk(hello) + "\x00\x00", 5],        # partial block header
+      [[5].pack("N") + "\x00\x00", 5],                              # partial chunk header
+      [[5, 6].pack("NN") + "\x12a".b, 5],                           # chunk runs past the end
+      [[5].pack("N") + hadoop_chunk(hello + "x"), 5],               # bytes after the chunk's stream
+      [[5].pack("N") + hadoop_chunk(hello), 6],                     # blocks short of the page size
+      [[3].pack("N") + hadoop_chunk(hello), 5],                     # literals overflow the block
+      [[1].pack("N") + hadoop_chunk("\x12a\x28\x00\x00".b + EOS), 11] # match overflows the block
+    ].each do |framed, size|
+      assert_raises(LZO::Error, framed.inspect) { LZO.decompress_hadoop(framed, size) }
+    end
   end
 
   def test_decompress_hadoop_raises_on_garbage

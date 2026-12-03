@@ -172,7 +172,6 @@ module Herringbone
       def merge_leaf(an, bn, path)
         ta = leaf_type(an)
         tb = leaf_type(bn)
-        return attributes_of(an) if ta == tb && ta.first == :other
         type, reason = (ta == tb) ? [ta] : widen(ta, tb)
         return conflict(path, label(ta), label(tb), reason) if reason
         attributes(type)

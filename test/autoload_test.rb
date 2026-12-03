@@ -54,6 +54,10 @@ class AutoloadTest < Minitest::Test
     assert_includes encrypted["files"], "herringbone/encryption"
   end
 
+  def test_uninferable_column_before_date_is_loaded
+    loaded_after("begin; Herringbone.write(StringIO.new, [{a: [1]}, {a: 5}]); rescue ArgumentError; end")
+  end
+
   def test_inference_works_before_bigdecimal_is_loaded
     loaded_after("Herringbone.write(StringIO.new, [{a: 1.5}, {a: 2}])")
   end

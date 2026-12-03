@@ -157,6 +157,10 @@ class RedactionTest < Minitest::Test
     error = assert_raises(ArgumentError) { redaction.apply("in.parquet", StringIO.new("".b)) }
     assert_match(/io_or_reader must be an IO/, error.message)
     assert_raises(ArgumentError) { redaction.apply(StringIO.new(source), "out.parquet") }
+    unseekable = Object.new
+    def unseekable.read(*) = nil
+    error = assert_raises(ArgumentError) { redaction.apply(unseekable, StringIO.new("".b)) }
+    assert_match(/io_or_reader must be an IO/, error.message)
   end
 
   def test_delete_every_row_of_a_row_group_drops_it
@@ -179,6 +183,27 @@ class RedactionTest < Minitest::Test
     assert_well_formed out
     # Copied offsets point at the copied pages: the page index still lets reads skip
     assert_equal [{"score" => 250}], reader_for(out).read(columns: ["score"], where: {score: 250})
+  end
+
+  def test_replacing_with_the_same_value_changes_nothing
+    bytes = source
+    out, report = redact(bytes) { |r| r.where(user_id: 7).replace(:name) { |name| name } }
+    assert_equal({copied: 3, rewritten: 0}, report.row_groups)
+    assert_equal 0, report.rows_changed
+    assert_equal pages(bytes, 0, "name"), pages(out, 0, "name")
+  end
+
+  def test_conditions_on_struct_members
+    out, report = redact(source) { |r| r.where("address.city" => "City 1").replace(name: "x") }
+    assert_equal 100, report.rows_changed
+    assert_equal 100, reader_for(out).read(where: {name: "x"}).size
+  end
+
+  def test_conditions_on_members_of_null_structs
+    bytes = write_to_string(SCHEMA, rows.first(10).each_with_index.map { |r, i| i.even? ? r.merge("address" => nil) : r })
+    out, report = redact(bytes) { |r| r.where("address.city" => nil).replace(name: "x") }
+    assert_equal 5, report.rows_changed
+    assert_equal [nil] * 5, reader_for(out).read(where: {name: "x"}).map { |r| r["address"] }
   end
 
   def test_callable_conditions_scan_the_condition_columns
@@ -246,6 +271,26 @@ class RedactionTest < Minitest::Test
     assert_equal 1, report.rows_changed
   end
 
+  def test_replace_member_of_a_nested_struct
+    schema = Herringbone::Schema.define do |s|
+      s.int32 :id
+      s.struct(:a) { |a| a.struct(:b) { |b| b.string :c } }
+    end
+    bytes = write_to_string(schema, [{"id" => 1, "a" => {"b" => {"c" => "old"}}}])
+    out, = redact(bytes) { |r| r.replace("a.b.c" => "new") }
+    assert_equal [{"id" => 1, "a" => {"b" => {"c" => "new"}}}], reader_for(out).read
+  end
+
+  def test_field_names_with_dots
+    schema = Herringbone::Schema.define do |s|
+      s.int32 :id
+      s.string :"a.b"
+    end
+    bytes = write_to_string(schema, [{"id" => 1, "a.b" => "old"}])
+    out, = redact(bytes) { |r| r.replace("a.b" => "new") }
+    assert_equal [{"id" => 1, "a.b" => "new"}], reader_for(out).read
+  end
+
   def test_replace_whole_list_and_struct
     out, = redact(source) do |r|
       r.replace(:tags) { |tags| tags.map(&:upcase) }
@@ -264,6 +309,8 @@ class RedactionTest < Minitest::Test
     seen = []
     redact(source) { |r| r.replace(:name) { |*args| seen << args.size } }
     assert_equal [2], seen.uniq
+    out, = redact(source) { |r| r.replace(:name, &->(name, row) { "#{name}/#{row["score"]}" }) }
+    assert_equal "Name 7/7", reader_for(out).read[7]["name"]
   end
 
   def test_drop
@@ -276,6 +323,11 @@ class RedactionTest < Minitest::Test
     expected = rows.map { |r| r.except("tags").merge("address" => {"city" => r["address"]["city"]}) }
     assert_equal expected, reader.read
     3.times { |g| assert_equal pages(bytes, g, "score"), pages(out, g, "score") }
+  end
+
+  def test_drop_a_struct_and_its_member
+    out, = redact(source) { |r| r.drop :address, "address.city" }
+    assert_equal SCHEMA.except(:address), reader_for(out).schema
   end
 
   def test_drop_with_rewrite
@@ -421,11 +473,15 @@ class RedactionTest < Minitest::Test
     assert_raises(ArgumentError) { Herringbone::Redaction.new { |r| r.replace(email: nil) { |v| v } } }
     assert_raises(ArgumentError) { Herringbone::Redaction.new { |r| r.replace } }
     assert_raises(ArgumentError) { Herringbone::Redaction.new { |r| r.drop } }
+    assert_raises(ArgumentError) { Herringbone::Redaction.new.where("user_id") }
+    assert_raises(ArgumentError) { Herringbone::Redaction.new.where }
+    assert_raises(ArgumentError) { Herringbone::Redaction.new.replace { |v| v } }
     redaction = Herringbone::Redaction.new
     redaction.where(user_id: 1)
     out = StringIO.new("".b)
     assert_raises(ArgumentError) { redaction.apply(StringIO.new(source), out) }
     assert_equal 0, out.size
+    assert_raises(ArgumentError) { redaction.affects?(StringIO.new(source)) }
     assert_raises(ArgumentError) { Herringbone.redact(StringIO.new(source), out) }
     assert_raises(ArgumentError) { Herringbone.redact(StringIO.new(source), out, redaction) { |r| r.replace(name: nil) } }
   end

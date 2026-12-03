@@ -12,3 +12,328 @@ operators:
   - boolean_connector
   - boolean_literal
   - statement_removal
+
+# Mutants that cannot or need not be killed, each with why
+ignore:
+- id: 936a93368edf
+  reason: 'BackwardBits: at nbits == n both branches give the same bits, and the overflow
+    count is only compared with 0'
+- id: 10e11fdcc230
+  reason: 'BackwardBits: at nbits == n both branches give the same bits, and the overflow
+    count is only compared with 0'
+- id: 01faa86a4a52
+  reason: 'BackwardBits: at nbits == n both branches give the same bits, and the overflow
+    count is only compared with 0'
+- id: 1caaf1366180
+  reason: 'BackwardBits: at nbits == n both branches give the same bits, and the overflow
+    count is only compared with 0'
+- id: f78328da5313
+  reason: 'BackwardBits: at nbits == n both branches give the same bits, and the overflow
+    count is only compared with 0'
+- id: b6e84366292e
+  reason: 'BackwardBits: at nbits == n both branches give the same bits, and the overflow
+    count is only compared with 0'
+- id: bcea5b2c883d
+  reason: 'BackwardBits: at nbits == n both branches give the same bits, and the overflow
+    count is only compared with 0'
+- id: c8e9e43bff64
+  reason: 'BackwardBits#read(0) returns @bits >> @nbits, which is 0 anyway: the early
+    return only saves work'
+- id: 9011bfecad05
+  reason: Bits read past the stream are only used after overflowed? already makes
+    the caller raise
+- id: 311e2e1d14c5
+  reason: Reads are at most 31 bits, so refilling to 48 or 56 bits gives the same
+    values
+- id: 3bccf8b4e335
+  reason: Instance variables start as nil anyway
+- id: 88162f083682
+  reason: read_le with 0 bytes is 0 and advances by 0
+- id: 681161e6b6e8
+  reason: Appending an empty string, or copying a match whose offset equals its length
+    either way, changes nothing
+- id: 928891ded1dc
+  reason: Appending an empty string, or copying a match whose offset equals its length
+    either way, changes nothing
+- id: 5ec6c8b60ee6
+  reason: Appending an empty string, or copying a match whose offset equals its length
+    either way, changes nothing
+- id: bcea22e5085f
+  reason: Past the last symbol the zero run reads zeros, ends, and the check after
+    the loop raises the same error
+- id: c7be82a6ad4c
+  reason: Past the last symbol the zero run reads zeros, ends, and the check after
+    the loop raises the same error
+- id: be89dc672cec
+  reason: A count equal to threshold only decodes when max is 0, so subtracting it
+    changes nothing
+- id: a6bd6f28cfad
+  reason: Stopping at 256 weights instead of 255 raises the same error
+- id: bb6d89f87846
+  reason: 1 << -1 is 0 in Ruby, so weight 0 adds nothing either way
+- id: b27844fed4d8
+  reason: 'Redundant with a later bounds check: the input still raises LZ4::Error,
+    only the message differs'
+- id: edf1a82f988b
+  reason: 'Redundant with a later bounds check: the input still raises LZ4::Error,
+    only the message differs'
+- id: 6bc94954aac8
+  reason: 'Redundant with a later bounds check: the input still raises LZ4::Error,
+    only the message differs'
+- id: 59780535a02d
+  reason: 'Redundant with a later bounds check: the input still raises LZ4::Error,
+    only the message differs'
+- id: d29a0fd322b5
+  reason: 'Redundant with a later bounds check: the input still raises LZ4::Error,
+    only the message differs'
+- id: b44a102871c9
+  reason: 'Redundant with a later bounds check: the input still raises LZ4::Error,
+    only the message differs'
+- id: bc636bcf1649
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 805fa7c4db77
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 817fc436602b
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: d6895b88efc1
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 34b32a7a4ca3
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: dd7c1dbeb7da
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 0cc2de120f0f
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: ce1d8a98d099
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 39d7c999fb86
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 8696c3228ce2
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 05053d49e52c
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 9e0e5a31adda
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 1f8749ce63ab
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: d7581632d0ee
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: d4c5ab4d48f6
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: ef304b2b581d
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 2c533cac9100
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 5489a1c3318f
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: ac2fcea1cce2
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: ae3d8ce9960d
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 711a404c5dea
+  reason: 'Compressor heuristics: output stays a valid LZ4 block, only ratio, speed
+    or the capacity hint changes'
+- id: 226e89107abe
+  reason: Error message text only
+- id: a47faac4c848
+  reason: 'Redundant with a later bounds check: the input still raises LZO::Error
+    (or try_hadoop still returns nil), only the message differs'
+- id: 30fc842a36eb
+  reason: 'Redundant with a later bounds check: the input still raises LZO::Error
+    (or try_hadoop still returns nil), only the message differs'
+- id: 8c578516300a
+  reason: 'Redundant with a later bounds check: the input still raises LZO::Error
+    (or try_hadoop still returns nil), only the message differs'
+- id: 02b0b925f741
+  reason: 'Redundant with a later bounds check: the input still raises LZO::Error
+    (or try_hadoop still returns nil), only the message differs'
+- id: fdf722432e61
+  reason: 'Redundant with a later bounds check: the input still raises LZO::Error
+    (or try_hadoop still returns nil), only the message differs'
+- id: f7da5c07ff08
+  reason: 'Equivalent at the boundary: a 4-byte chunk header at the very end can only
+    announce an empty chunk, which decode_block rejects'
+- id: f44c20a21fc8
+  reason: 'Equivalent at the boundary: same result for state 4, zero literals, or
+    a match whose distance equals its length'
+- id: 7921c6ad1d2f
+  reason: 'Equivalent at the boundary: same result for state 4, zero literals, or
+    a match whose distance equals its length'
+- id: 96b82e512f6f
+  reason: 'Equivalent at the boundary: same result for state 4, zero literals, or
+    a match whose distance equals its length'
+- id: 3579751a01f5
+  reason: String capacity is only a preallocation hint; a wrong or negative one changes
+    nothing
+- id: ac26c3726acf
+  reason: String capacity is only a preallocation hint; a wrong or negative one changes
+    nothing
+- id: 50a4d69b27cb
+  reason: String capacity is only a preallocation hint; a wrong or negative one changes
+    nothing
+- id: 7ea495131cf5
+  reason: String capacity is only a preallocation hint; a wrong or negative one changes
+    nothing
+- id: bd7541e52826
+  reason: String capacity is only a preallocation hint; a wrong or negative one changes
+    nothing
+- id: 371010f00ee7
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: '089b4163511a'
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: 4b5947d79b13
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: 4f64443f6876
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: bebedfa8a20c
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: ea7c3b80a70e
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: 4d0179eb0c51
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: 2371d910cc72
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: a75d83333726
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: 6622f86b91b4
+  reason: 'Speed only: the same result is computed, read or copied again'
+- id: 3ca0b62bc745
+  reason: Equivalent on every reachable input
+- id: f33bdf1230f6
+  reason: Equivalent on every reachable input
+- id: 30f5b5180d6c
+  reason: Equivalent on every reachable input
+- id: 02b41cad964d
+  reason: Equivalent on every reachable input
+- id: c1fb72c841a6
+  reason: Equivalent on every reachable input
+- id: 542d34b9d102
+  reason: Equivalent on every reachable input
+- id: 13ce02bae902
+  reason: Equivalent on every reachable input
+- id: cae696df7c29
+  reason: Equivalent on every reachable input
+- id: 9896178e2650
+  reason: Equivalent on every reachable input
+- id: 7294aa65051f
+  reason: Equivalent on every reachable input
+- id: 3a491e67075c
+  reason: Equivalent on every reachable input
+- id: f1f58b0c1b79
+  reason: Equivalent on every reachable input
+- id: c1475f1c8c38
+  reason: The widened type is ignored when a reason is returned
+- id: 622f3114cb27
+  reason: The widened type is ignored when a reason is returned
+- id: 3ceb08ae7f8e
+  reason: The widened type is ignored when a reason is returned
+- id: e79c4b745f66
+  reason: The widened type is ignored when a reason is returned
+- id: 2f0547f2dbf7
+  reason: The widened type is ignored when a reason is returned
+- id: 8dcf6ff48ea2
+  reason: 'Wording only: an ArgumentError is raised either way'
+- id: 951eeced8a34
+  reason: 'Wording only: an ArgumentError is raised either way'
+- id: 807b96f42187
+  reason: 'Wording only: an ArgumentError is raised either way'
+- id: 91a26f6f379b
+  reason: 'eager_load! guard against revisiting a module: no constant forms a cycle
+    and the walk filters by name, so dropping it, or inheriting constants, only repeats
+    work'
+- id: 24ba47bb744d
+  reason: 'eager_load! guard against revisiting a module: no constant forms a cycle
+    and the walk filters by name, so dropping it, or inheriting constants, only repeats
+    work'
+- id: ebaa04844971
+  reason: 'eager_load! guard against revisiting a module: no constant forms a cycle
+    and the walk filters by name, so dropping it, or inheriting constants, only repeats
+    work'
+- id: abf8cf968dca
+  reason: 'eager_load! guard against revisiting a module: no constant forms a cycle
+    and the walk filters by name, so dropping it, or inheriting constants, only repeats
+    work'
+- id: ba9a146d407c
+  reason: 'eager_load! guard against revisiting a module: no constant forms a cycle
+    and the walk filters by name, so dropping it, or inheriting constants, only repeats
+    work'
+- id: 6e38e89bb0c7
+  reason: Herringbone.write never hands out its writer, so aborting it on an error
+    is unobservable (nothing is written either way)
+- id: 5d6aaf3128e7
+  reason: 'A column without #limit falls into the else branch (32 bits) for both nil
+    and true'
+- id: 169c30bede70
+  reason: byteslice past the end returns the rest of the string, so a longer length
+    gives the same suffix
+- id: bf45fab848d3
+  reason: Truncating to exactly the remaining count is a no-op, so > and >= agree
+    at the boundary
+- id: 4d4508e51486
+  reason: Truncating to exactly the remaining count is a no-op, so > and >= agree
+    at the boundary
+- id: c0d073c788a9
+  reason: Hash#to_h returns the Hash itself, so the early return only saves a call
+- id: 04354ac7fdb0
+  reason: Inspector.jsonable turns the Statistics struct into a Hash anyway
+- id: c05b7d3c2953
+  reason: footer_offset lies inside the file, so 4 length bytes are always readable
+    and the size check below rejects the same headers; only the message differs
+- id: 319b95ac2bd0
+  reason: footer_offset lies inside the file, so 4 length bytes are always readable
+    and the size check below rejects the same headers; only the message differs
+- id: 5bcac9f58732
+  reason: footer_offset lies inside the file, so 4 length bytes are always readable
+    and the size check below rejects the same headers; only the message differs
+- id: a7ac31684128
+  reason: off is 0 whenever the buffer is short (a fresh read), so buf.bytesize +
+    off equals buf.bytesize - off where it matters
+- id: c998f0857221
+  reason: off is 0 whenever the buffer is short (a fresh read), so buf.bytesize +
+    off equals buf.bytesize - off where it matters
+- id: fa51eebe40b6
+  reason: off is 0 whenever the buffer is short (a fresh read), so buf.bytesize +
+    off equals buf.bytesize - off where it matters
+- id: 890ebc8e5d67
+  reason: off is 0 whenever the buffer is short (a fresh read), so buf.bytesize +
+    off equals buf.bytesize - off where it matters
+- id: 4cd23e47dcbe
+  reason: Retrying a cut-off header with a larger read until MAX_HEADER ends in the
+    same error, only after more reads
+- id: 63170157c2cd
+  reason: Differs only for page headers between 64MB and 256MB; testing it needs a
+    file over 64MB
+- id: 14686199713d
+  reason: Whether the OffsetIndex size is used only changes how much is read ahead,
+    not what is decoded
+- id: 1b4d47eae129
+  reason: With exactly 4 bytes left, len is set but the next check raises the same
+    overrun error
+- id: 1e84ff669870
+  reason: 'A module that ends exactly at EOF cannot occur: a page body or the footer
+    always follows a page header'
+- id: 4f7561682a93
+  reason: 'Defensive: the counts cannot add up otherwise today, but the check stops
+    a hostile table from looping forever if that ever changes'
+- id: ead970ee0c65
+  reason: 'Defensive: the counts cannot add up otherwise today, but the check stops
+    a hostile table from looping forever if that ever changes'

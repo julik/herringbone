@@ -284,14 +284,17 @@ class ErgonomicsTest < Minitest::Test
 
   def test_failed_block_aborts_without_footer
     io = StringIO.new("".b)
+    writer = nil
     assert_raises(RuntimeError) do
       Herringbone::Writer.open(io, A_SCHEMA) do |w|
+        writer = w
         w << {a: 1}
         raise "boom"
       end
     end
     refute io.closed?
     assert_equal "PAR1", io.string, "only the leading magic, no footer after a failed write"
+    assert_match(/\A#<Herringbone::Writer aborted /, writer.inspect)
   end
 
   def test_open_returns_block_value_and_leaves_io_open
@@ -302,6 +305,12 @@ class ErgonomicsTest < Minitest::Test
     }
     refute io.closed?
     assert_equal [{"a" => 7}], Herringbone::Reader.new(StringIO.new(io.string)).read
+  end
+
+  def test_redact_refuses_a_redaction_and_a_block
+    redaction = Herringbone::Redaction.new { |r| r.where(a: 1).delete }
+    error = assert_raises(ArgumentError) { Herringbone.redact(StringIO.new("".b), StringIO.new, redaction) { |r| r.where(a: 2).delete } }
+    assert_match(/not both/, error.message)
   end
 
   def test_open_without_block

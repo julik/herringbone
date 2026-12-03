@@ -22,6 +22,9 @@ class ActiveRecordTest < Minitest::Test
   end
   # A model without defined_enums
   BareModel = Struct.new(:columns, :primary_key)
+  # A model and columns that answer only what every adapter has
+  MinimalModel = Struct.new(:columns)
+  MinimalColumn = Struct.new(:name, :type, :sql_type, :null)
 
   def col(name, type, sql_type = type.to_s, **kw) = FakeColumn.new(name: name, type: type, sql_type: sql_type, **kw)
 
@@ -198,6 +201,15 @@ class ActiveRecordTest < Minitest::Test
   def test_model_without_defined_enums
     s = Herringbone::Schema.from_active_record(BareModel.new([col("id", :integer, "integer"), col("x", :string)], "id"))
     assert_equal %w[id x], s.root.children.map(&:name)
+  end
+
+  def test_model_and_columns_without_optional_attributes
+    s = Herringbone::Schema.from_active_record(MinimalModel.new([
+      MinimalColumn.new("true", :integer, "integer", true),
+      MinimalColumn.new("amount", :decimal, "numeric", true)
+    ]))
+    assert_equal :optional, node(s, "true").repetition
+    assert_equal [:decimal, 9, 38], kind(node(s, "amount"))
   end
 
   def test_only_and_except_keep_column_order

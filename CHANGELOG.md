@@ -15,6 +15,8 @@
   under `rbs validate`) and `rbi/herringbone.rbi` for Sorbet.
 - `Herringbone.write` infers a column mixing Integers and Floats without raising `NameError` when
   the application has not loaded `bigdecimal` itself.
+- `Herringbone.write` raises its `ArgumentError` for a column it cannot infer a type for, instead
+  of `NameError`, when the application has not loaded `date` itself.
 - **Breaking:** `Herringbone::SimpleWriter` is removed: use `Herringbone::Writer.open` with
   `headers:` (and `encryption:` instead of `encrypt!(key:)`).
 - **Breaking:** `Herringbone::Inspector::ArrowSchema`, `Herringbone::Redaction::Statement`,

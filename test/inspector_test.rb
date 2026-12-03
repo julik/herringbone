@@ -659,4 +659,136 @@ class InspectorTest < Minitest::Test
     strings.remove_instance_variable(:@index_mismatches)
     assert_equal [{page: nil, data_page: nil, field: :page_count, page_value: 1, index_value: 2}], strings.index_mismatches
   end
+
+  # ---- the report of `herringbone inspect` ----
+
+  def small_file
+    schema = Herringbone::Schema.define do |s|
+      s.int32 :id, null: false
+      s.string :tag
+    end
+    io = StringIO.new("".b)
+    Herringbone::Writer.open(io, schema, compression: :none, page_rows: 2, bloom_filters: ["id"], metadata: {"note" => "hello"}) do |w|
+      [[1, "a"], [2, "b"], [3, "b"], [4, nil]].each { |row| w << row }
+    end
+    Inspector.new(StringIO.new(io.string))
+  end
+
+  def test_report_of_a_small_file
+    i = small_file
+    assert_equal <<~REPORT.chomp, i.report(pages: true)
+      file: (IO)
+      size: 565 B (565 bytes), footer 229 bytes at 328
+      rows: 4, row groups: 1, columns: 2, format version 2
+      created by: herringbone-ruby #{Herringbone::VERSION}
+      codecs: UNCOMPRESSED; data 182 B compressed, 182 B uncompressed (1.00x)
+      page index: yes, bloom filters: yes
+      key/value metadata:
+        note (text, 5 bytes): "hello"
+      schema:
+        required INT32 id  [def 0, rep 0]
+        optional BYTE_ARRAY tag (STRING)  [def 1, rep 0]
+      columns:
+        id: INT32 UNCOMPRESSED RLE,PLAIN,RLE_DICTIONARY 89 B/89 B (1.00x), 4 values, 0 nulls, 2 data pages  [1 .. 4]
+        tag: BYTE_ARRAY STRING UNCOMPRESSED RLE,PLAIN,RLE_DICTIONARY 93 B/93 B (1.00x), 4 values, 1 nulls, 2 data pages  ["a" .. "b"]
+      row group 0: 4 rows, 182 B at 4..186
+        id: UNCOMPRESSED RLE,PLAIN,RLE_DICTIONARY 89/89 bytes (1.00x), 4 values, 3 pages, dict 4 entries, column index, offset index, bloom filter [1 .. 4]
+          0: DICTIONARY_PAGE @4 header 19 + 16/16 bytes, 4 values PLAIN crc
+          1: DATA_PAGE @39 header 23 + 4/4 bytes, 2 values, 2 rows RLE_DICTIONARY crc
+          2: DATA_PAGE @66 header 23 + 4/4 bytes, 2 values, 2 rows RLE_DICTIONARY crc
+        tag: UNCOMPRESSED RLE,PLAIN,RLE_DICTIONARY 93/93 bytes (1.00x), 4 values, 3 pages, dict 2 entries, column index, offset index ["a" .. "b"]
+          0: DICTIONARY_PAGE @93 header 19 + 10/10 bytes, 2 values PLAIN crc
+          1: DATA_PAGE @122 header 23 + 9/9 bytes, 2 values, 2 rows RLE_DICTIONARY crc
+          2: DATA_PAGE @154 header 23 + 9/9 bytes, 2 values, 2 rows RLE_DICTIONARY crc
+    REPORT
+    refute_match(/DATA_PAGE/, i.report)
+  end
+
+  def test_report_shows_half_known_ranges
+    i = small_file
+    chunk = i.row_groups[0].column("id")
+    chunk.instance_variable_set(:@statistics, Inspector::Stats.new(min: nil, max: 4))
+    chunk.data_pages.first.statistics = Inspector::Stats.new(min: 1, max: nil)
+    report = i.report(pages: true)
+    assert_includes report, "bloom filter [null .. 4]\n"
+    assert_includes report, "2 rows RLE_DICTIONARY crc [1 .. null]\n"
+  end
+
+  def test_report_lists_at_most_50_index_mismatches
+    i = small_file
+    m = {row_group: 0, column: "id", page: 1, data_page: 0, field: :min, page_value: 1, index_value: 2}
+    i.stub(:index_mismatches, [m] * 50) { refute_match(/^  \.\.\.$/, i.report) }
+    i.stub(:index_mismatches, [m] * 51) { assert_match(/^  \.\.\.$/, i.report) }
+  end
+
+  def test_page_and_index_hashes
+    chunk = small_file.row_groups[0].column("id")
+    assert_equal 1.0, chunk.compression_ratio
+    assert_nil chunk.encryption
+    chunk.verify_checksums
+    assert_equal [true, true, true], chunk.pages.map { |p| p.to_h[:crc] }
+    refute chunk.pages.first.to_h.key?(:actual_crc)
+    h = chunk.to_h
+    assert_equal({offset: 186, length: 47}, h[:bloom_filter])
+    refute h.key?(:key_value_metadata) || h.key?(:index_mismatches)
+    assert_equal({offset: 39, compressed_page_size: 27, first_row_index: 0}, chunk.offset_index.to_h[:page_locations].first)
+  end
+
+  def encrypted_fixture(name, **decryption)
+    io = File.open(File.join(PT, "#{name}.parquet.encrypted"), "rb")
+    Inspector.new(io, decryption: decryption.empty? ? nil : decryption)
+  end
+
+  def test_report_of_encrypted_columns_without_their_keys
+    keys = {"kf" => "0123456789012345", "kc1" => "1234567890123450", "kc2" => "1234567890123451"}
+    i = encrypted_fixture("encrypt_columns_and_footer", keys: keys.slice("kf"))
+    assert_includes i.report, "\n  float_field: FLOAT encrypted, metadata unavailable without its key\n"
+    assert_equal i.file_size, i.layout.sum { |s| s[:length] }
+
+    schema = Herringbone::Schema.define do |s|
+      s.int32 :id, null: false
+      s.string :ssn
+    end
+    io = StringIO.new("".b)
+    encryption = {footer_key: "F" * 16, columns: {"ssn" => {key: "S" * 16, key_metadata: "ssn"}}}
+    Herringbone::Writer.open(io, schema, encryption: encryption) { |w| 10.times { |n| w << [n, "s#{n}"] } }
+    i = Inspector.new(StringIO.new(io.string), decryption: {footer_key: "F" * 16})
+    ssn = i.row_groups[0].column("ssn")
+    assert_equal :unknown, i.layout.find { |s| s[:start] == ssn.chunk.file_offset }[:kind]
+
+    i = encrypted_fixture("encrypt_columns_plaintext_footer")
+    assert_includes i.report, ", 0 pages, column index, offset index, encrypted, ERROR: encrypted, and its key was not given\n"
+  end
+
+  def test_encrypted_page_header_must_fit_before_the_limit
+    keys = {"kf" => "0123456789012345", "kc1" => "1234567890123450", "kc2" => "1234567890123451"}
+    i = encrypted_fixture("encrypt_columns_and_footer", keys: keys)
+    chunk = i.row_groups[0].column("double_field")
+    pos = chunk.start_offset
+    size = chunk.pages.first.header_size
+    header, = i.send(:read_encrypted_page_header, chunk, pos, pos + size, [])
+    assert_equal chunk.pages.first.type, Herringbone::Format::PageType::NAMES[header.type]
+    assert_raises(Herringbone::FormatError) { i.send(:read_encrypted_page_header, chunk, pos, pos + size - 1, []) }
+  end
+
+  def test_display_and_human_bytes
+    assert_equal '"abc"', Inspector.display("abc")
+    assert_equal '"0xff"', Inspector.display("\xFF".b)
+    assert_equal '"' + "x" * 38 + '"', Inspector.display("x" * 38)
+    assert_equal '"' + "x" * 38 + "…", Inspector.display("x" * 39)
+    assert_equal "?", Inspector.human_bytes(nil)
+    assert_equal "", small_file.send(:ratio_text, 10, 0)
+    {1023 => "1023 B", 1024 => "1.00 KB", 10 * 1024 => "10.0 KB", 2048 * 1024**4 => "2048.0 TB"}.each do |n, text|
+      assert_equal text, Inspector.human_bytes(n)
+    end
+  end
+
+  def test_arrow_schema_lines
+    leaf = {name: "x", type: "int32", nullable: true, extension: "uuid"}
+    nested = (1..9).reduce(leaf) { |child, d| {name: "s#{d}", type: "struct", nullable: true, children: [child]} }
+    lines = Inspector::ArrowSchema.lines([nested])
+    assert_equal 9, lines.size
+    assert_equal "#{"  " * 8}s1: struct", lines.last
+    assert_equal ["x: int32 (extension uuid)"], Inspector::ArrowSchema.lines([leaf])
+  end
 end
