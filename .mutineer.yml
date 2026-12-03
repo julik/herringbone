@@ -1,0 +1,14 @@
+# Mutation testing with Mutineer (Ruby 3.4+): bundle exec mutineer run lib --test test
+#
+# Sources don't pair with tests by file name here, so --test test hands Mutineer the whole suite and
+# its coverage map picks the tests that reach each mutated line.
+
+# Every file under lib/ is autoloaded from here
+boot: lib/herringbone.rb
+
+operators:
+  - arithmetic
+  - comparison
+  - boolean_connector
+  - boolean_literal
+  - statement_removal

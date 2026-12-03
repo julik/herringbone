@@ -14,6 +14,8 @@ group :development do
   # the matching tag, so a floating gem would drift away from the workflow running it
   gem "duel", "0.3.1" if RUBY_VERSION >= "3.4"
   gem "stackprof", "0.2.27" if RUBY_VERSION >= "3.4"
+  # Mutation testing (`bundle exec mutineer run`, config in .mutineer.yml). Needs Ruby 3.4+
+  gem "mutineer", "1.11.0", require: false if RUBY_VERSION >= "3.4"
   # Pinned exactly so a new Standard release can't start failing lint on its own; bump deliberately
   gem "standard", "1.56.0"
   # Checks the YARD docs (`rake yard:lint`). Needs Ruby 3.3+, so older Rubies go without it
