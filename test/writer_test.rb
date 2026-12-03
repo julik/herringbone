@@ -98,6 +98,12 @@ class WriterTest < Minitest::Test
     assert_raises(ArgumentError) { write_to_string(schema, [{"d" => 1.0}], encodings: {"d" => :delta_binary_packed}) }
   end
 
+  def test_explicit_encoding_by_id
+    schema = Herringbone::Schema.define { |s| s.int64 :i }
+    bytes = write_to_string(schema, [{"i" => 1}, {"i" => 2}], dictionary: false, encodings: {"i" => E::DELTA_BINARY_PACKED})
+    assert_includes reader_for(bytes).row_groups[0].columns[0].meta_data.encodings, E::DELTA_BINARY_PACKED
+  end
+
   def test_invalid_explicit_encoding_raises_in_constructor
     schema = Herringbone::Schema.define { |s| s.string :s }
     # Encoding ids that are not data page encodings we can write, given as Integers
@@ -120,6 +126,16 @@ class WriterTest < Minitest::Test
     dict, indices = writer.send(:build_dictionary, small, T::DOUBLE, nil)
     assert_equal 10, dict.size
     assert_equal small, indices.map { |i| dict[i] }
+    # 131_072 values of 8 bytes fill MAX_DICTIONARY_BYTES exactly
+    refute_nil writer.send(:build_dictionary, Array.new(262_142) { |i| (i % 131_072).to_f }, T::DOUBLE, nil)
+  end
+
+  def test_float_dictionary_cardinality_limit
+    writer = Herringbone::Writer.new(StringIO.new, Herringbone::Schema.define { |s| s.double :d })
+    dictionary = ->(n, distinct) { writer.send(:build_dictionary, Array.new(n) { |i| (i % distinct).to_f }, T::DOUBLE, nil) }
+    assert_equal 9, dictionary.call(17, 9).first.size
+    assert_nil dictionary.call(17, 10)
+    assert_equal 16, dictionary.call(16, 16).first.size
   end
 
   def test_rle_dictionary_with_single_distinct_value
@@ -455,6 +471,20 @@ class WriterTest < Minitest::Test
     end
   end
 
+  def test_value_converters_raise_argument_or_range_errors
+    types = Herringbone::Types
+    assert_raises(ArgumentError) { types.date_to_days(5.5) }
+    assert_raises(ArgumentError) { types.to_time(5.5) }
+    time = types.time_writer(:micros, true)
+    assert_raises(ArgumentError) { time.call(5.5) }
+    assert_raises(ArgumentError) { time.call(Struct.new(:hour, :min, :sec).new(1, 2, 3)) }
+    assert_raises(RangeError) { time.call("24:00") }
+    assert_equal 86_399_000_000, time.call("23:59:59")
+    enum = types.enum_writer({"active" => 1, "gone" => "g"})
+    assert_equal "active", enum.call(1)
+    assert_raises(ArgumentError) { enum.call("g") }
+  end
+
   def test_struct_given_non_hash_raises_encode_error
     schema = Herringbone::Schema.define do |s|
       s.struct :s do |nested|
@@ -487,6 +517,29 @@ class WriterTest < Minitest::Test
     w.close
     rows = reader_for(io.string).read
     assert_equal [{"a" => 1, "b" => 2}, {"a" => 5, "b" => 6}], rows
+  end
+
+  def test_failed_rows_leave_no_values_behind
+    schema = Herringbone::Schema.define do |s|
+      s.int64 :a
+      s.list :l, :int64
+      s.int64 :b, null: false
+    end
+    io = StringIO.new("".b)
+    w = Herringbone::Writer.new(io, schema)
+    w << {"a" => 1, "l" => [1, 2], "b" => 2}
+    assert_raises(Herringbone::EncodeError) { w << {"a" => 3, "l" => [[3]], "b" => 4} }
+    assert_raises(Herringbone::EncodeError) { w << {"a" => 3, "l" => [3], "b" => nil} }
+    w << {"a" => nil, "l" => [6, 7], "b" => 6}
+    w.close
+    assert_equal [{"a" => 1, "l" => [1, 2], "b" => 2}, {"a" => nil, "l" => [6, 7], "b" => 6}], reader_for(io.string).read
+  end
+
+  def test_buffer_field_names_the_row
+    w = Herringbone::Writer.new(StringIO.new("".b), Herringbone::Schema.define { |s| s.int64 :a })
+    error = assert_raises(Herringbone::EncodeError) { w.buffer_field("a", [1, 2, "x"]) }
+    assert_equal 2, error.row
+    assert_match(/\ARow 2: /, error.message)
   end
 
   def test_closed_writer_rejects_rows
@@ -531,6 +584,7 @@ class WriterTest < Minitest::Test
     end
     assert_equal ":gzip compression level must be in 0..9, got 10", error.message
     assert_raises(ArgumentError) { Herringbone.write(StringIO.new, [{a: 1}], compression_level: 3) }
+    assert_equal 5, Herringbone::Compression.check_level!(Herringbone::Format::Codec::GZIP, "5")
   end
 
   # -- metadata --

@@ -281,4 +281,72 @@ class VisualizerTest < Minitest::Test
       assert_equal 1, Visualizer.new(inspector).send(:page_row, page)[0]
     end
   end
+
+  def small_inspector(data_page_version: 1)
+    schema = Herringbone::Schema.define do |s|
+      s.int32 :id, null: false
+      s.string :tag
+      s.binary :bin
+      s.string :none
+    end
+    io = StringIO.new("".b)
+    options = {compression: :none, page_rows: 2, bloom_filters: ["id"], metadata: {"long" => "x" * 300}, data_page_version: data_page_version}
+    Herringbone::Writer.open(io, schema, **options) do |w|
+      [[1, "0xab", "\xFF".b, nil], [2, "0xcd", "\xFF".b, nil], [3, nil, nil, nil], [4, nil, nil, nil]].each { |row| w << row }
+    end
+    Herringbone::Inspector.new(StringIO.new(io.string))
+  end
+
+  def test_chunks_and_pages_are_embedded
+    data = embedded_data(Visualizer.new(small_inspector).to_html)
+    id, tag, bin, none = data["row_groups"][0]["chunks"]
+    assert_equal [id["bloom"][0], 47], id["bloom"]
+    refute tag.key?("bloom")
+    [id, tag, bin].each { |c| refute c.key?("idx_mm") || c.key?("crc_bad"), c.keys.inspect }
+    dictionary, page, = id["pages"]
+    assert_nil dictionary.last
+    assert_equal "def RLE, rep RLE", page.last
+    assert_equal({"min" => "1", "max" => "4"}, id["stats"].slice("min", "max"))
+    assert_equal({"min" => '"0xab"', "max" => '"0xcd"'}, tag["stats"].slice("min", "max"))
+    assert_equal({"min" => "0xff", "max" => "0xff"}, bin["stats"].slice("min", "max"))
+    assert_equal [nil, nil], data["columns"][none["c"]].values_at("min", "max")
+    assert_includes JSON.parse(data["footer_json"])["key_value_metadata"], {"key" => "long", "value" => "x" * 300}
+
+    v2 = embedded_data(Visualizer.new(small_inspector(data_page_version: 2)).to_html)
+    assert_equal "levels 0+0 B, not compressed", v2["row_groups"][0]["chunks"][0]["pages"][1].last
+  end
+
+  def test_page_detail_stops_at_the_page_budget
+    inspector = small_inspector
+    per_chunk = inspector.column_chunks.first.pages.size
+    total = inspector.column_chunks.sum { |c| c.pages.size }
+    data = embedded_data(Visualizer.new(inspector, max_pages: per_chunk).to_html)
+    assert_equal [true, false], data["row_groups"][0]["chunks"].first(2).map { |c| c.key?("pages") }
+    assert data["file"]["pages_truncated"]
+    refute embedded_data(Visualizer.new(inspector, max_pages: total).to_html)["file"]["pages_truncated"]
+  end
+
+  def test_mismatched_null_counts_and_maxima_are_embedded
+    inspector = small_inspector
+    chunk = inspector.row_groups[0].column("tag")
+    chunk.instance_variable_set(:@index_mismatches, [
+      {page: 1, data_page: 0, field: :null_count, page_value: 0, index_value: 1},
+      {page: 1, data_page: 0, field: :max, page_value: "b", index_value: "a"}
+    ])
+    data = embedded_data(Visualizer.new(inspector).to_html)
+    assert_equal [[1, "null_count", 0, 1], [1, "max", '"b"', '"a"']], data["row_groups"][0]["chunks"][1]["idx_mm"]
+  end
+
+  def test_long_values_are_cut
+    visualizer = Visualizer.new(small_inspector)
+    assert_equal "\"#{"x" * 158}\"", visualizer.send(:disp, "x" * 158)
+    assert_equal "\"#{"x" * 158}…", visualizer.send(:disp, "x" * 159)
+  end
+
+  def test_big_footers_are_left_out
+    inspector = small_inspector
+    visualizer = Visualizer.new(inspector)
+    inspector.stub(:footer_size, Visualizer::MAX_FOOTER_JSON) { refute_nil visualizer.send(:footer_json) }
+    inspector.stub(:footer_size, Visualizer::MAX_FOOTER_JSON + 1) { assert_nil visualizer.send(:footer_json) }
+  end
 end

@@ -207,4 +207,18 @@ class ScanTest < Minitest::Test
     assert_equal({"id" => [4, 5]}, Herringbone::Reader.new(StringIO.new(bytes)).read(as: :columns, columns: ["id"], from: 4, limit: 2))
     assert_equal [ROWS[9][:id]], reader.each_row(where: {id: 9}).map { |row| row[:id] }
   end
+
+  def test_legacy_statistics_are_used_only_where_their_order_is_signed
+    schema = Herringbone::Schema.define do |s|
+      s.int32 :i
+      s.uint32 :u
+      s.string :s
+    end
+    stats = ->(min, max) { Herringbone::Format::Statistics.new(min: min, max: max) }
+    one, nine = [1].pack("l<"), [9].pack("l<")
+    assert_equal [1, 9], Filter.stat_range(schema.column("i"), stats.call(one, nine))
+    assert_equal [nil, nil], Filter.stat_range(schema.column("i"), stats.call(one, nil))
+    assert_equal [nil, nil], Filter.stat_range(schema.column("u"), stats.call(one, nine))
+    assert_equal [nil, nil], Filter.stat_range(schema.column("s"), stats.call("a", "b"))
+  end
 end

@@ -79,6 +79,19 @@ class InferringWriteTest < Minitest::Test
     assert_match(/stopped at a schema mismatch/, later.message)
     assert_raises(Herringbone::Error) { sw.close }
     assert_equal "PAR1", io.string, "rows still buffered, no footer"
+    assert_match(/writer=#<Herringbone::Writer aborted /, sw.inspect)
+  end
+
+  def test_a_mismatch_in_a_list_names_the_inferred_leaf
+    sw = Herringbone::Writer.open(StringIO.new("".b))
+    1000.times { sw << {tags: [1, 2]} }
+    error = assert_raises(Herringbone::SchemaMismatch) { sw << {tags: 5} }
+    assert_includes error.message, "\n  inferred: int64 (at tags.list.element)\n"
+  end
+
+  def test_headers_need_a_column
+    error = assert_raises(ArgumentError) { Herringbone::Writer.open(StringIO.new("".b), headers: []) }
+    assert_equal "headers: needs at least one column name", error.message
   end
 
   def test_a_mismatch_within_the_sample_stops_at_close

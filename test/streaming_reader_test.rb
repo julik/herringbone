@@ -312,8 +312,22 @@ class StreamingReaderTest < Minitest::Test
     assert_equal(-18_000, zoned.call("-05:00").read.first["ts"].utc_offset)
     assert_equal(-18_000, zoned.call(-18_000).each_row.first["ts_ms"].utc_offset)
     assert_equal 3600, zoned.call(3600).read(as: :columns, columns: ["ts"])["ts"].first.utc_offset
+    assert_equal 7230, zoned.call("+02:00:30").read.first["ts"].utc_offset
+    assert zoned.call("+00:00").read.first["ts"].utc?
+    assert zoned.call(0).read.first["ts"].utc?
     assert_raises(ArgumentError) { Herringbone::Reader.new(StringIO.new(bytes), time_zone: "+25:00") }
-    assert_raises(ArgumentError) { Herringbone::Reader.new(StringIO.new(bytes), time_zone: Object.new) }
+    error = assert_raises(ArgumentError) { Herringbone::Reader.new(StringIO.new(bytes), time_zone: Object.new) }
+    assert_match(/\AUnsupported time_zone/, error.message)
+  end
+
+  # Like a TZInfo::Timezone that cannot convert
+  class BrokenZone
+    def utc_to_local(_time) = raise(ArgumentError, "no such zone")
+  end
+
+  def test_time_zone_object_is_checked_up_front
+    error = assert_raises(ArgumentError) { Herringbone::Reader.new(StringIO.new(ts_bytes), time_zone: BrokenZone.new) }
+    assert_match(/\AInvalid time_zone .*no such zone/, error.message)
   end
 
   # Anything responding to #at, like ActiveSupport::TimeZone
@@ -356,6 +370,7 @@ class StreamingReaderTest < Minitest::Test
     assert_equal "Europe/Amsterdam", r["ts"].time_zone.name
     # Zone names are looked up through ActiveSupport when it is loaded
     r = Herringbone::Reader.new(StringIO.new(ts_bytes), time_zone: "Europe/Amsterdam").read.first
+    assert_kind_of ActiveSupport::TimeWithZone, r["ts"]
     assert_equal T0, r["ts"]
     assert_equal 3600, r["ts"].utc_offset
   end

@@ -5,6 +5,7 @@ require_relative "support/writer_helpers"
 require "open3"
 require "tmpdir"
 require "json"
+require "minitest/mock"
 
 # XXH64, split block bloom filters, and writing/reading them in Parquet files
 class BloomFilterTest < Minitest::Test
@@ -111,6 +112,21 @@ class BloomFilterTest < Minitest::Test
       assert_raises(Herringbone::UnsupportedError) { XX.backend = :native }
     end
     assert_raises(ArgumentError) { XX.backend = :fast }
+  ensure
+    XX.backend = nil
+  end
+
+  # Stands in for the xxhash gem, to see which calls reach it
+  module FakeNative
+    def self.xxh64(bytes, _seed) = bytes.bytesize
+  end
+
+  def test_integer_hashes_go_to_the_native_library
+    hashes = -> { [XX.xxh64_u64(1), XX.xxh64_u32(1), XX.xxh64_u64_all([1, 2]), XX.xxh64_u32_all([1, 2])] }
+    XX.instance_variable_set(:@native, FakeNative)
+    assert_equal [8, 4, [8, 8], [4, 4]], hashes.call
+    XX.backend = nil
+    XX.stub(:native_library, FakeNative) { assert_equal [8, 4, [8, 8], [4, 4]], hashes.call }
   ensure
     XX.backend = nil
   end
@@ -230,6 +246,47 @@ class BloomFilterTest < Minitest::Test
     reader.row_groups[0].columns[0].meta_data.bloom_filter_length = nil
     assert_raises(Herringbone::FormatError) { reader.bloom_filter(0, "id") }
     assert_equal [{"id" => 1}], reader.read(where: {id: 1}) # where: treats it as "may match"
+  end
+
+  def test_filter_without_length_of_an_unknown_kind_or_cut_off
+    bytes = write_to_string(Herringbone::Schema.define { |s| s.int64 :id }, [{id: 1}], bloom_filters: true).dup
+    offset = reader_for(bytes).row_groups[0].columns[0].meta_data.bloom_filter_offset
+    header, header_size = Herringbone::Format::BloomFilterHeader.decode(bytes, offset)
+    header_size -= offset
+    odd = bytes.dup
+    odd[offset, header_size] = header.dup.tap { |h| h.num_bytes += 1 }.encode
+    reader = reader_for(odd)
+    reader.row_groups[0].columns[0].meta_data.bloom_filter_length = nil
+    assert_nil reader.bloom_filter(0, "id")
+
+    io = StringIO.new(bytes)
+    reader = Herringbone::Reader.new(io)
+    reader.row_groups[0].columns[0].meta_data.bloom_filter_length = nil
+    io.truncate(offset + header_size + header.num_bytes - 1)
+    assert_raises(Herringbone::FormatError) { reader.bloom_filter(0, "id") }
+  end
+
+  # Stands in for the decryption of an encrypted chunk, returning the given plaintexts
+  FakeCrypto = Struct.new(:header, :bitset) do
+    def decrypt(type, _bytes) = (type == Herringbone::Encryption::BLOOM_FILTER_HEADER) ? header : bitset
+  end
+
+  def test_encrypted_filter_of_an_unknown_kind_or_cut_off
+    reader = reader_for(write_to_string(Herringbone::Schema.define { |s| s.int64 :id }, [{id: 1}]))
+    col = reader.schema.column("id")
+    modules = ([4].pack("V") + "head") + ([4].pack("V") + "bits")
+    reader.instance_variable_set(:@io, StringIO.new(modules))
+    header = BF.new(32).header
+    odd = header.dup.tap { |h| h.num_bytes = 33 }.encode
+    assert_nil reader.send(:encrypted_bloom_filter, 0, col, FakeCrypto.new(odd, "\0".b * 33))
+    assert_equal 32, reader.send(:encrypted_bloom_filter, 0, col, FakeCrypto.new(header.encode, "\0".b * 32)).num_bytes
+    assert_raises(Herringbone::FormatError) do
+      reader.send(:encrypted_bloom_filter, 0, col, FakeCrypto.new(header.encode, "\0".b * 16))
+    end
+
+    reader.instance_variable_set(:@io, StringIO.new([100].pack("V") + "short"))
+    assert_raises(Herringbone::FormatError) { reader.send(:read_module_at, 0) }
+    assert_raises(Herringbone::FormatError) { reader.send(:read_module_at, 9) }
   end
 
   def test_hand_computed_bits
