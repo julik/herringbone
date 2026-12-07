@@ -8,9 +8,11 @@ Gem::Specification.new do |spec|
   spec.authors = ["Julik Tarkhanov"]
   spec.email = ["me@julik.nl"]
   spec.summary = "Pure-Ruby Apache Parquet reader and writer"
-  spec.description = "Reads and writes Apache Parquet files in Ruby, without Thrift or native extensions " \
-    "of its own. Snappy and LZ4 are implemented in Ruby and GZIP uses zlib; ZSTD and Brotli are " \
-    "available when the zstd-ruby / brotli gems are installed."
+  spec.description = <<~EOL
+    Reads and writes Apache Parquet files in Ruby, without requiring native extensions. Allows
+    combining and redacting Parquet files, supports easy export from ActiveRecord and works with
+    cloud storage natively, using streaming.
+  EOL
   spec.homepage = "https://github.com/julik/herringbone"
   spec.license = "MIT"
   spec.metadata = {
