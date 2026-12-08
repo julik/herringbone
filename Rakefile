@@ -63,8 +63,10 @@ namespace :duel do
     $LOAD_PATH.unshift File.expand_path("lib", __dir__)
     require "herringbone"
     require_relative "duel/duel_helper"
+    require_relative "duel/zstd_corpus"
     Corpus.generate!
-    puts "Wrote #{Corpus.files.size} shards to #{Corpus::DIRECTORY}"
+    ZstdCorpus.generate!
+    puts "Wrote #{Corpus.files.size} Snappy shards and #{ZstdCorpus::KINDS.size} ZSTD files to #{Corpus::DIRECTORY}"
   end
 end
 

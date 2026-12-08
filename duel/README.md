@@ -21,7 +21,7 @@ branch it targets.
 | Area | Benchmarks |
 |---|---|
 | `write:` | typed rows, coercible rows |
-| `read:` | rows, row batches, columnar batches, projected columns |
+| `read:` | rows, row batches, columnar batches, projected columns, pure-Ruby ZSTD text/JSON rows |
 | `redact:` | replace selected rows, replace a whole column, delete selected rows |
 | `combine:` | identical schemas, schema union, schema intersection |
 | `load:` | require the library, eager load every file |
@@ -49,6 +49,8 @@ these benchmarks actually have, and where it comes from.
 `.duel.rb` pins the Snappy backend to the pure-Ruby one and eager loads before any sample, so a
 comparison does not depend on whether the native `snappy` gem happens to be installed, and autoload
 never lands on one version's first sample alone.
+Each ZSTD scenario rejects a loaded `zstd-ruby` in `once`, so only the pure-Ruby decoder is
+measured. Other scenarios can run with `zstd-ruby` loaded.
 
 Inputs and outputs are `StringIO`, not files: what is compared is the library, not the filesystem
 cache. Rows, schemas and corpus bytes are built in `once`, which Duel does not time.
@@ -70,6 +72,13 @@ several row groups and pages while an iteration stays in the tens of millisecond
 `test/`'s job. `test/duel_benchmarks_test.rb` checks that the committed corpus still matches the
 recipe, that every scenario does what its name says, and that every benchmark body runs; it stubs
 Duel's DSL, so it runs on every Ruby the gem supports.
+
+`zstd-text.parquet` and `zstd-json.parquet` each contain 2,000 rows, four 500-row groups, and
+256-row pages compressed at ZSTD level 3. They reuse the fixed inputs from the sequence-decoder
+investigation; `zstd_corpus.rb` holds their recipe. `rake duel:corpus` regenerates them too and
+requires `zstd-ruby` for writing. Reading and benchmarking the committed files needs no native gem.
+Run just these cases with `bundle exec duel --filter '^read: zstd'`. Their allocation guard is
+unchanged, so a CPU improvement that allocates more still fails the comparison.
 
 ## Reading a result
 

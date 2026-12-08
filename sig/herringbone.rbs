@@ -1156,6 +1156,12 @@ module Herringbone
         # _@return_ — whether every bit was read, and no more
         def finished?: () -> bool
 
+        # Cursor and buffered bits for a decoder taking over the stream
+        # 
+        # _@return_ — source, start,
+        # cursor, available bits, buffered value and overflow
+        def snapshot: () -> [String, Integer, Integer, Integer, Integer, Integer]
+
         def refill: () -> void
       end
 
@@ -1280,6 +1286,47 @@ module Herringbone
         # 
         # _@return_ — the literals, and the offset just past the section
         def read_literals: (Integer pos, Integer stop) -> [String, Integer]
+      end
+
+      # Decodes a sequence block and appends its literals and matches to the frame's output
+      # 
+      # @api private
+      class SequenceDecoder
+        # _@param_ `bits` — newly opened sequences bitstream
+        # 
+        # _@param_ `ll_table` — literal length codes
+        # 
+        # _@param_ `of_table` — offset codes
+        # 
+        # _@param_ `ml_table` — match length codes
+        # 
+        # _@param_ `reps` — repeat offsets carried from the previous block
+        def initialize: (
+                          BackwardBits bits,
+                          FSETable ll_table,
+                          FSETable of_table,
+                          FSETable ml_table,
+                          ::Array[Integer] reps
+                        ) -> void
+
+        # _@param_ `count` — number of sequences in the block
+        # 
+        # _@param_ `literals` — decoded literals to copy in sequence order
+        # 
+        # _@param_ `out` — binary output to append to
+        # 
+        # _@param_ `base` — start of this frame in the output
+        # 
+        # _@param_ `limit` — size the output may not exceed
+        # 
+        # _@return_ — repeat offsets for the next block
+        def decode: (
+                      Integer count,
+                      String literals,
+                      String _out,
+                      Integer base,
+                      Integer limit
+                    ) -> ::Array[Integer]
       end
     end
 

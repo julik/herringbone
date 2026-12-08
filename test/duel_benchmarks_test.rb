@@ -2,6 +2,7 @@
 
 require_relative "test_helper"
 require_relative "../duel/duel_helper"
+require_relative "../duel/zstd_corpus"
 
 # Duel measures the benchmarks in duel/ but checks nothing about what they produce, and it only
 # runs on Ruby 3.4+. These checks stand in for both: that the committed corpus still matches the
@@ -47,6 +48,24 @@ class DuelBenchmarksTest < Minitest::Test
     assert_equal [0, 2], legacy
     assert_equal Corpus.mixed, [0, 1, 2, 3].map { |shard| Corpus.bytes(shard, legacy: shard.even?) }
     refute_includes names_of(Corpus.schema(true)), "segment"
+  end
+
+  def test_zstd_inputs_are_read_in_full_by_the_pure_ruby_decoder
+    decompress = ->(bytes, size) { Herringbone::Codecs::Zstd.decompress(bytes, size) }
+    Herringbone::Compression.stub(:unzstd, decompress) do
+      ZstdCorpus::KINDS.each do |kind|
+        input = ZstdCorpus.bytes(kind)
+        reader = Herringbone::Reader.new(StringIO.new(input))
+        codecs = reader.instance_variable_get(:@file_metadata).row_groups.flat_map do |group|
+          group.columns.map { |column| column.meta_data.codec }
+        end.uniq
+
+        assert_equal [Herringbone::Format::Codec::ZSTD], codecs
+        assert_operator reader.row_groups.size, :>, 1
+        assert_equal ZstdCorpus::ROWS.times.map { |index| ZstdCorpus.expected(kind, index) }, reader.each_row.to_a
+        assert_equal ZstdCorpus::ROWS, Scenarios.read_rows(input)
+      end
+    end
   end
 
   def test_writing_produces_the_rows_it_was_given
@@ -105,7 +124,16 @@ class DuelBenchmarksTest < Minitest::Test
       harness.load(path)
 
       refute_empty harness.bodies, path
-      harness.bodies.each_value { |body| harness.instance_exec(&body) if body }
+      harness.bodies.each do |name, body|
+        next unless body
+
+        if name.start_with?("read: zstd ") && defined?(::Zstd)
+          error = assert_raises(RuntimeError) { harness.instance_exec(&body) }
+          assert_match(/pure-Ruby decoder/, error.message)
+        else
+          harness.instance_exec(&body)
+        end
+      end
       harness.bodies.keys
     end
     # Duel takes a benchmark's name as its identity, and fails on a duplicate

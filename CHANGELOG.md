@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reading ZSTD without `zstd-ruby` is faster on sequence-heavy data (7-8% less CPU in the JSON
+  Parquet benchmark on Linux).
 - `Herringbone::Writer.open(io, headers: [:id, :name]) { |w| w << [1, "John"] }` infers the column
   types when no schema is given, and `Herringbone.write(io, rows, headers: [:id, :name])` writes
   Array rows with inferred types.
